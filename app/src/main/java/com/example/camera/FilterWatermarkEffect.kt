@@ -160,6 +160,9 @@ class FilterWatermarkEffect(
     private var watermarkCorner: WatermarkCorner = WatermarkCorner.BOTTOM_START
 
     @Volatile
+    private var watermarkScale: Float = 0.85f
+
+    @Volatile
     private var deviceRotationDegrees: Int = 0
 
     @Volatile
@@ -197,6 +200,10 @@ class FilterWatermarkEffect(
     fun setWatermarkEnabled(enabled: Boolean, corner: WatermarkCorner) {
         watermarkEnabled = enabled
         watermarkCorner = corner
+    }
+
+    fun setWatermarkScale(scale: Float) {
+        watermarkScale = scale.coerceIn(0.55f, 1.35f)
     }
 
     fun setDeviceRotationDegrees(rotationDegrees: Int) {
@@ -421,35 +428,51 @@ class FilterWatermarkEffect(
         val displayH = if (isSwapped) surfaceWidth.toFloat() else surfaceHeight.toFloat()
         val shortEdge = displayW.coerceAtMost(displayH)
 
-        // Size relative to short edge with generous margin from frame borders for readability
-        val maxCardWidth = if (displayW > displayH) displayW * 0.44f else shortEdge * 0.66f
-        val targetWidthPx = maxCardWidth.coerceAtLeast(180f)
+        // Generous symmetric safe margin on every side so watermark never touches or clips frame edges
+        val marginPx = (shortEdge * 0.085f).coerceAtLeast(36f)
+        val safeW = (displayW - marginPx * 2f).coerceAtLeast(100f)
+        val safeH = (displayH - marginPx * 2f).coerceAtLeast(80f)
+
+        val userScale = watermarkScale.coerceIn(0.55f, 1.35f)
+        val baseCardWidth = if (displayW > displayH) shortEdge * 0.56f else shortEdge * 0.52f
         val aspect = watermarkTexHeight.toFloat() / watermarkTexWidth.toFloat()
-        val targetHeightPx = targetWidthPx * aspect
-        val marginPx = (shortEdge * 0.06f).coerceAtLeast(28f)
+
+        // Clamp strictly within safe inner box (both width and height) even at maximum user scale
+        var targetWidthPx = (baseCardWidth * userScale).coerceIn(130f, safeW * 0.88f)
+        var targetHeightPx = targetWidthPx * aspect
+        val maxAllowedHeight = safeH * 0.42f
+        if (targetHeightPx > maxAllowedHeight) {
+            val shrink = maxAllowedHeight / targetHeightPx
+            targetHeightPx = maxAllowedHeight
+            targetWidthPx *= shrink
+        }
 
         // Compute upright display-space rect (origin bottom-left, x right, y up)
         // RTL mapping: START = right side, END = left side
-        val dLeft: Float
-        val dBottom: Float
+        val rawLeft: Float
+        val rawBottom: Float
         when (watermarkCorner) {
             WatermarkCorner.BOTTOM_START -> {
-                dLeft = displayW - targetWidthPx - marginPx
-                dBottom = marginPx
+                rawLeft = displayW - targetWidthPx - marginPx
+                rawBottom = marginPx
             }
             WatermarkCorner.BOTTOM_END -> {
-                dLeft = marginPx
-                dBottom = marginPx
+                rawLeft = marginPx
+                rawBottom = marginPx
             }
             WatermarkCorner.TOP_START -> {
-                dLeft = displayW - targetWidthPx - marginPx
-                dBottom = displayH - targetHeightPx - marginPx
+                rawLeft = displayW - targetWidthPx - marginPx
+                rawBottom = displayH - targetHeightPx - marginPx
             }
             WatermarkCorner.TOP_END -> {
-                dLeft = marginPx
-                dBottom = displayH - targetHeightPx - marginPx
+                rawLeft = marginPx
+                rawBottom = displayH - targetHeightPx - marginPx
             }
         }
+        val maxLeft = (displayW - targetWidthPx - marginPx).coerceAtLeast(marginPx)
+        val maxBottom = (displayH - targetHeightPx - marginPx).coerceAtLeast(marginPx)
+        val dLeft = rawLeft.coerceIn(marginPx, maxLeft)
+        val dBottom = rawBottom.coerceIn(marginPx, maxBottom)
         val dRight = dLeft + targetWidthPx
         val dTop = dBottom + targetHeightPx
 

@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.CameraFilter
@@ -38,6 +39,7 @@ class PreferencesRepository(private val context: Context) {
         val SHOW_CUSTOM_TEXT = booleanPreferencesKey("show_custom_text")
         val CUSTOM_LOGO_PATH = stringPreferencesKey("custom_logo_path")
         val SHOW_CUSTOM_LOGO = booleanPreferencesKey("show_custom_logo")
+        val WATERMARK_SCALE = floatPreferencesKey("watermark_scale")
     }
 
     val preferences: Flow<CameraPreferences> = context.shamsDataStore.data.map { prefs ->
@@ -67,6 +69,7 @@ class PreferencesRepository(private val context: Context) {
             showCustomText = prefs[Keys.SHOW_CUSTOM_TEXT] ?: true,
             customLogoPath = prefs[Keys.CUSTOM_LOGO_PATH] ?: "",
             showCustomLogo = prefs[Keys.SHOW_CUSTOM_LOGO] ?: true,
+            watermarkScale = (prefs[Keys.WATERMARK_SCALE] ?: 0.85f).coerceIn(0.55f, 1.35f),
         )
     }
 
@@ -136,5 +139,9 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setShowCustomLogo(value: Boolean) {
         context.shamsDataStore.edit { it[Keys.SHOW_CUSTOM_LOGO] = value }
+    }
+
+    suspend fun setWatermarkScale(scale: Float) {
+        context.shamsDataStore.edit { it[Keys.WATERMARK_SCALE] = scale.coerceIn(0.55f, 1.35f) }
     }
 }

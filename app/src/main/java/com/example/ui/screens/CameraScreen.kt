@@ -64,9 +64,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Explore
@@ -257,6 +259,7 @@ fun CameraScreen(
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var showFocusRing by remember { mutableStateOf(false) }
     var showShutterFlash by remember { mutableStateOf(false) }
+    var showFilters by remember { mutableStateOf(false) }
     var deviceRotationDeg by remember { mutableStateOf(0) }
     var hasDetectedOrientation by remember { mutableStateOf(false) }
 
@@ -310,10 +313,11 @@ fun CameraScreen(
         }
     }
 
-    // Push filter & corner updates to GL processor immediately
-    LaunchedEffect(prefs.selectedFilter, prefs.showWatermark, prefs.watermarkCorner) {
+    // Push filter, corner & scale updates to GL processor immediately
+    LaunchedEffect(prefs.selectedFilter, prefs.showWatermark, prefs.watermarkCorner, prefs.watermarkScale) {
         glEffect.setFilter(prefs.selectedFilter)
         glEffect.setWatermarkEnabled(prefs.showWatermark, prefs.watermarkCorner)
+        glEffect.setWatermarkScale(prefs.watermarkScale)
     }
 
     // Render Persian Canvas watermark card bitmap for video recording GPU burn-in (~4 Hz max)
@@ -693,22 +697,32 @@ fun CameraScreen(
                     .navigationBarsPadding(),
             ) {
                 val isLandscape = maxWidth > maxHeight
-                val sidePad = if (isLandscape) 26.dp else 20.dp
+                val isFilterStripVisible = showFilters && !isRecording
+                val sidePad = if (isLandscape) 32.dp else 24.dp
                 val isTop = effectiveCorner == WatermarkCorner.TOP_START || effectiveCorner == WatermarkCorner.TOP_END
                 val topPad = if (isTop) {
                     if (isLandscape) {
-                        if (prefs.showCompassHud) 108.dp else 68.dp
+                        if (prefs.showCompassHud && !isRecording) 114.dp else 74.dp
                     } else {
-                        if (prefs.showCompassHud) 146.dp else 80.dp
+                        if (prefs.showCompassHud && !isRecording) 152.dp else 86.dp
                     }
                 } else {
-                    20.dp
+                    24.dp
                 }
                 val bottomPad = if (!isTop) {
-                    if (isLandscape) 140.dp else 218.dp
+                    when {
+                        isRecording -> if (isLandscape) 104.dp else 128.dp
+                        isFilterStripVisible -> if (isLandscape) 186.dp else 224.dp
+                        else -> if (isLandscape) 136.dp else 174.dp
+                    }
                 } else {
-                    20.dp
+                    24.dp
                 }
+
+                val safeAvailW = (maxWidth - sidePad * 2).coerceAtLeast(120.dp)
+                val safeAvailH = (maxHeight - topPad - bottomPad).coerceAtLeast(80.dp)
+                val rotated = unappliedRot == 90 || unappliedRot == 270
+                val cardMaxW = if (rotated) safeAvailH else safeAvailW
 
                 val watermarkAlign = when (effectiveCorner) {
                     WatermarkCorner.BOTTOM_START -> Alignment.BottomStart
@@ -726,6 +740,7 @@ fun CameraScreen(
                     LiveWatermarkCard(
                         snapshot = snapshot,
                         modifier = Modifier
+                            .widthIn(max = cardMaxW)
                             .layout { measurable, constraints ->
                                 val placeable = measurable.measure(constraints)
                                 val rad = Math.toRadians(animatedRotation.toDouble())
@@ -865,15 +880,34 @@ fun CameraScreen(
                     }
                 }
 
-                IconButton(
-                    onClick = { viewModel.setShowSettingsSheet(true) },
-                    modifier = Modifier.testTag("settings_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = stringResource(R.string.cd_settings),
-                        tint = SlateTextPrimary,
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { showFilters = !showFilters },
+                        enabled = !isRecording,
+                        modifier = Modifier
+                            .alpha(if (isRecording) 0.4f else 1f)
+                            .testTag("toggle_filters_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = stringResource(R.string.cd_filters),
+                            tint = if (showFilters || prefs.selectedFilter != CameraFilter.NATURAL) {
+                                SolarAmber
+                            } else {
+                                SlateTextPrimary
+                            },
+                        )
+                    }
+                    IconButton(
+                        onClick = { viewModel.setShowSettingsSheet(true) },
+                        modifier = Modifier.testTag("settings_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = stringResource(R.string.cd_settings),
+                            tint = SlateTextPrimary,
+                        )
+                    }
                 }
             }
 
@@ -925,31 +959,72 @@ fun CameraScreen(
                 }
             }
 
-            // Preset real-time filter strip
-            FilterStrip(
-                selectedFilter = prefs.selectedFilter,
-                onSelectFilter = { viewModel.selectFilter(it) },
-            )
-
-            // Photo / Video mode switch
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            // Collapsible preset filter strip — hidden by default & during recording for a clean viewfinder
+            AnimatedVisibility(
+                visible = showFilters && !isRecording,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(120)),
             ) {
-                ModePill(
-                    label = stringResource(R.string.mode_photo),
-                    selected = cameraMode == CameraMode.PHOTO,
-                    enabled = !isRecording,
-                    onClick = { viewModel.setCameraMode(CameraMode.PHOTO) },
-                    testTag = "mode_photo_button",
+                FilterStrip(
+                    selectedFilter = prefs.selectedFilter,
+                    onSelectFilter = { viewModel.selectFilter(it) },
                 )
-                ModePill(
-                    label = stringResource(R.string.mode_video),
-                    selected = cameraMode == CameraMode.VIDEO,
-                    enabled = !isRecording,
-                    onClick = { viewModel.setCameraMode(CameraMode.VIDEO) },
-                    testTag = "mode_video_button",
-                )
+            }
+
+            // Minimal active-filter badge when strip is collapsed and a filter is applied
+            if (!showFilters && !isRecording && prefs.selectedFilter != CameraFilter.NATURAL) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = ObsidianGlass,
+                    border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clickable { showFilters = true }
+                        .testTag("active_filter_chip"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = SolarAmber,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text = stringResource(prefs.selectedFilter.labelRes),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = SolarAmber,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            // Photo / Video mode switch (hidden while recording to keep screen uncluttered)
+            if (!isRecording) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ModePill(
+                        label = stringResource(R.string.mode_photo),
+                        selected = cameraMode == CameraMode.PHOTO,
+                        enabled = true,
+                        onClick = { viewModel.setCameraMode(CameraMode.PHOTO) },
+                        testTag = "mode_photo_button",
+                    )
+                    ModePill(
+                        label = stringResource(R.string.mode_video),
+                        selected = cameraMode == CameraMode.VIDEO,
+                        enabled = true,
+                        onClick = { viewModel.setCameraMode(CameraMode.VIDEO) },
+                        testTag = "mode_video_button",
+                    )
+                }
             }
 
             // Shutter bar: Gallery Thumbnail | Shutter | Switch Camera (or Pause/Resume while recording)

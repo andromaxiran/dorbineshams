@@ -454,18 +454,43 @@ object WatermarkRenderer {
 
         if (snapshot.preferences.showWatermark) {
             val minDim = min(source.width, source.height).toFloat()
-            val scale = (minDim / 1080f).coerceIn(0.65f, 3.2f)
-            val card = renderCardBitmap(context, snapshot, scale = scale)
-            val margin = 52f * scale
+            val userScale = snapshot.preferences.watermarkScale.coerceIn(0.55f, 1.35f)
+            val margin = (minDim * 0.07f).coerceAtLeast(32f)
+            val baseScale = (minDim / 1080f).coerceIn(0.55f, 3.0f)
+            val rawCard = renderCardBitmap(context, snapshot, scale = baseScale * userScale)
+
+            val maxCardW = (source.width - margin * 2f).coerceAtLeast(120f)
+            val maxCardH = ((source.height - margin * 2f) * 0.44f).coerceAtLeast(80f)
+            val fitFactor = min(
+                1f,
+                min(maxCardW / rawCard.width.toFloat(), maxCardH / rawCard.height.toFloat()),
+            )
+            val card = if (fitFactor < 0.99f) {
+                Bitmap.createScaledBitmap(
+                    rawCard,
+                    (rawCard.width * fitFactor).roundToInt().coerceAtLeast(1),
+                    (rawCard.height * fitFactor).roundToInt().coerceAtLeast(1),
+                    true,
+                ).also { if (it !== rawCard) rawCard.recycle() }
+            } else {
+                rawCard
+            }
 
             // Physical corner mapping: RTL START = RIGHT, RTL END = LEFT
-            val (x, y) = when (snapshot.preferences.watermarkCorner) {
+            val (rawX, rawY) = when (snapshot.preferences.watermarkCorner) {
                 WatermarkCorner.BOTTOM_START -> (source.width - card.width - margin) to (source.height - card.height - margin)
                 WatermarkCorner.BOTTOM_END -> margin to (source.height - card.height - margin)
                 WatermarkCorner.TOP_START -> (source.width - card.width - margin) to margin
                 WatermarkCorner.TOP_END -> margin to margin
             }
-            canvas.drawBitmap(card, x.coerceAtLeast(16f), y.coerceAtLeast(16f), null)
+            val maxX = (source.width - card.width - margin).coerceAtLeast(margin)
+            val maxY = (source.height - card.height - margin).coerceAtLeast(margin)
+            canvas.drawBitmap(
+                card,
+                rawX.coerceIn(margin, maxX),
+                rawY.coerceIn(margin, maxY),
+                null,
+            )
             card.recycle()
         }
 

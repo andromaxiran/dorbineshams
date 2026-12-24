@@ -343,35 +343,37 @@ fun LiveWatermarkCard(
         null
     }
 
+    val s = prefs.watermarkScale.coerceIn(0.55f, 1.35f)
+
     Surface(
-        modifier = modifier.widthIn(min = 190.dp, max = 300.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.widthIn(min = (150f * s).dp, max = (280f * s).dp),
+        shape = RoundedCornerShape((15f * s).dp),
         color = Color(0xD60A0C11),
         border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.45f)),
         shadowElevation = 6.dp,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = (13f * s).dp, vertical = (11f * s).dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy((9f * s).dp),
         ) {
             // RTL start edge (right): solar amber vertical accent bar
             Box(
                 modifier = Modifier
-                    .width(3.5.dp)
+                    .width((3.2f * s).dp)
                     .height(
-                        when {
-                            customText.isNotEmpty() && altLine != null -> 88.dp
-                            customText.isNotEmpty() || altLine != null -> 72.dp
-                            else -> 58.dp
-                        },
+                        (when {
+                            customText.isNotEmpty() && altLine != null -> 86f
+                            customText.isNotEmpty() || altLine != null -> 70f
+                            else -> 56f
+                        } * s).dp,
                     )
                     .clip(RoundedCornerShape(2.dp))
                     .background(SolarAmber),
             )
             Column(
                 modifier = Modifier.weight(1f, fill = false),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy((2.5f * s).dp),
                 horizontalAlignment = Alignment.Start,
             ) {
                 // Optional custom word / project label
@@ -381,7 +383,7 @@ fun LiveWatermarkCard(
                         style = MaterialTheme.typography.labelMedium.copy(
                             color = SolarAmber,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 11.5.sp,
+                            fontSize = (11f * s).sp,
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -391,15 +393,15 @@ fun LiveWatermarkCard(
                 // Row 1: Mini compass needle + azimuth
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy((5f * s).dp),
                 ) {
-                    MiniCompassGlyph(azimuthDeg = activeAz, modifier = Modifier.size(16.dp))
+                    MiniCompassGlyph(azimuthDeg = activeAz, modifier = Modifier.size((15f * s).dp))
                     Text(
                         text = dirText,
                         style = MaterialTheme.typography.labelMedium.copy(
                             color = SlateTextPrimary,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 11.5.sp,
+                            fontSize = (11f * s).sp,
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -409,17 +411,17 @@ fun LiveWatermarkCard(
                 // Row 2: GPS coordinates
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy((4f * s).dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.LocationOn,
                         contentDescription = null,
                         tint = SolarAmber,
-                        modifier = Modifier.size(12.dp),
+                        modifier = Modifier.size((11.5f * s).dp),
                     )
                     Text(
                         text = coordsText,
-                        style = TelemetryTextStyle.copy(color = SolarAmber, fontSize = 10.sp),
+                        style = TelemetryTextStyle.copy(color = SolarAmber, fontSize = (9.5f * s).sp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -431,7 +433,7 @@ fun LiveWatermarkCard(
                         text = altLine,
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = SlateTextSecondary,
-                            fontSize = 10.sp,
+                            fontSize = (9.5f * s).sp,
                         ),
                         maxLines = 1,
                     )
@@ -440,26 +442,26 @@ fun LiveWatermarkCard(
                 // Row 3: Jalali Date & Time
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy((4f * s).dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.CalendarMonth,
                         contentDescription = null,
                         tint = SlateTextSecondary,
-                        modifier = Modifier.size(11.dp),
+                        modifier = Modifier.size((10.5f * s).dp),
                     )
                     Text(
                         text = dateTimeText,
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = SlateTextPrimary.copy(alpha = 0.9f),
-                            fontSize = 10.sp,
+                            fontSize = (9.5f * s).sp,
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
 
-                // Optional Pitch + Creator
+                // Optional Pitch + App label
                 if ((prefs.showPitch && compass.isAvailable && compass.hasReading) || prefs.showCreator) {
                     val footer = buildList {
                         if (prefs.showPitch && compass.isAvailable && compass.hasReading) {
@@ -473,7 +475,7 @@ fun LiveWatermarkCard(
                         text = footer,
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = SlateTextSecondary.copy(alpha = 0.92f),
-                            fontSize = 9.5.sp,
+                            fontSize = (9f * s).sp,
                         ),
                         maxLines = 1,
                     )
@@ -486,10 +488,10 @@ fun LiveWatermarkCard(
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size((38f * s).dp)
+                        .clip(RoundedCornerShape((9f * s).dp))
                         .background(Color(0xE6161A22))
-                        .border(1.dp, SolarAmber.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .border(1.dp, SolarAmber.copy(alpha = 0.55f), RoundedCornerShape((9f * s).dp))
                         .padding(3.dp),
                 )
             }

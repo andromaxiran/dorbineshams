@@ -342,6 +342,10 @@ class ShamsCamViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepo.setShowCustomLogo(enabled) }
     }
 
+    fun setWatermarkScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setWatermarkScale(scale) }
+    }
+
     fun importCustomLogo(uri: Uri) {
         viewModelScope.launch {
             val savedPath = withContext(Dispatchers.IO) {

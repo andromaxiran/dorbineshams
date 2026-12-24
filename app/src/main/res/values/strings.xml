@@ -27,6 +27,7 @@
     <string name="cd_flash">تغییر وضعیت فلاش</string>
     <string name="cd_grid">خطوط راهنما</string>
     <string name="cd_compass_hud">نمایش نوار قطب‌نما</string>
+    <string name="cd_filters">فیلترهای رنگی</string>
     <string name="cd_settings">تنظیمات</string>
     <string name="cd_gallery">گالری</string>
     <string name="cd_back">بازگشت</string>
@@ -111,6 +112,10 @@
     <string name="setting_change_logo">تغییر لوگو</string>
     <string name="setting_remove_logo">حذف لوگو</string>
     <string name="setting_show_custom_logo">نمایش لوگو روی کارت</string>
+    <string name="setting_watermark_size">اندازه واترمارک</string>
+    <string name="size_small">کوچک</string>
+    <string name="size_medium">متوسط</string>
+    <string name="size_large">بزرگ</string>
     <string name="about_description">ابزار عکسبرداری و فیلم‌برداری میدانی برای زمین‌شناسان و پژوهشگران علوم زمین، مجهز به فیلترهای رنگی زنده، تقویم شمسی، مختصات و ارتفاع GPS، قطب‌نمای دقیق و ثبت جهت دوربین در EXIF.</string>
 
     <!-- Metadata sheet -->

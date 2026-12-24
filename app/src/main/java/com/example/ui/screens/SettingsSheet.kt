@@ -41,6 +41,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -67,6 +69,8 @@ import com.example.core.CoordinateFormat
 import com.example.core.NorthReference
 import com.example.core.VideoQualityOption
 import com.example.core.WatermarkCorner
+import com.example.core.formatNumber
+import kotlin.math.roundToInt
 import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianSurface
@@ -260,6 +264,62 @@ fun SettingsBottomSheet(
                                 selected = preferences.watermarkCorner == WatermarkCorner.BOTTOM_END,
                                 onClick = { viewModel.setWatermarkCorner(WatermarkCorner.BOTTOM_END) },
                                 modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = HairlineBorder)
+
+                    // Watermark size slider + quick presets
+                    val sizePercent = (preferences.watermarkScale * 100f).roundToInt()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.setting_watermark_size),
+                            style = MaterialTheme.typography.labelLarge.copy(color = SlateTextPrimary),
+                        )
+                        Text(
+                            text = formatNumber("${sizePercent}٪", preferences.persianDigits),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                color = SolarAmber,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        )
+                    }
+                    Slider(
+                        value = preferences.watermarkScale,
+                        onValueChange = { viewModel.setWatermarkScale(it) },
+                        valueRange = 0.55f..1.35f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = SolarAmber,
+                            activeTrackColor = SolarAmber,
+                            inactiveTrackColor = ObsidianBackground,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("watermark_size_slider"),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val presets = listOf(
+                            R.string.size_small to 0.65f,
+                            R.string.size_medium to 0.85f,
+                            R.string.size_large to 1.15f,
+                        )
+                        presets.forEach { (labelRes, presetVal) ->
+                            val isSelected = kotlin.math.abs(preferences.watermarkScale - presetVal) < 0.04f
+                            ChoiceChipPill(
+                                label = stringResource(labelRes),
+                                selected = isSelected,
+                                onClick = { viewModel.setWatermarkScale(presetVal) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("watermark_size_${(presetVal * 100).roundToInt()}"),
                             )
                         }
                     }
