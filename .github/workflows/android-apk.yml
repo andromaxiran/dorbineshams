@@ -1,4 +1,4 @@
-name: Android APK Build
+name: Android APK Release Build
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  build-release:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -32,35 +32,43 @@ jobs:
             sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" || \
             echo "Continuing so Gradle can auto-install required Android SDK 37.0 components."
 
-      - name: Restore debug keystore
+      - name: Restore release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n' < debug.keystore.base64 | base64 --decode > debug.keystore
-          else
-            keytool -genkeypair -v -keystore debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::GitHub Secret KEYSTORE_BASE64 is missing."
+            exit 1
           fi
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > my-upload-key.jks
+          test -s my-upload-key.jks
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Debug APK
+      - name: Build signed Release APK
         env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx3g
         run: |
+          if [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::GitHub Secrets STORE_PASSWORD and/or KEY_PASSWORD are missing."
+            exit 1
+          fi
           sed -i 's/\r$//' ./gradlew
           chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace assembleDebug
+          ./gradlew --no-daemon --stacktrace assembleRelease
 
-      - name: Verify APK output
+      - name: Verify Release APK
         run: |
-          ls -lh app/build/outputs/apk/debug/
+          ls -lh app/build/outputs/apk/release/
+          test -n "$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
 
-      - name: Upload APK
+      - name: Upload signed Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: dorbineshams-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: dorbineshams-release-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
