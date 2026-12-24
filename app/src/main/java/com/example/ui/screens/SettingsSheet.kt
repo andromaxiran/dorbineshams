@@ -1,0 +1,431 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.core.CameraPreferences
+import com.example.core.CoordinateFormat
+import com.example.core.NorthReference
+import com.example.core.VideoQualityOption
+import com.example.core.WatermarkCorner
+import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.ObsidianBackground
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceHigh
+import com.example.ui.theme.SlateTextPrimary
+import com.example.ui.theme.SlateTextSecondary
+import com.example.ui.theme.SolarAmber
+import com.example.viewmodel.ShamsCamViewModel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsBottomSheet(
+    preferences: CameraPreferences,
+    viewModel: ShamsCamViewModel,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = ObsidianSurface,
+        contentColor = SlateTextPrimary,
+        dragHandle = null,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_title),
+                    style = MaterialTheme.typography.titleLarge.copy(color = SlateTextPrimary),
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("close_settings_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.cd_back),
+                        tint = SlateTextSecondary,
+                    )
+                }
+            }
+
+            // Section 1: Geology & Compass
+            SectionHeader(icon = Icons.Rounded.Explore, title = stringResource(R.string.section_geology))
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ObsidianSurfaceHigh,
+                border = BorderStroke(1.dp, HairlineBorder),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = stringResource(R.string.setting_north_ref),
+                        style = MaterialTheme.typography.labelLarge.copy(color = SlateTextPrimary),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        NorthReference.entries.forEach { ref ->
+                            ChoiceChipPill(
+                                label = stringResource(ref.labelRes),
+                                selected = preferences.northReference == ref,
+                                onClick = { viewModel.setNorthReference(ref) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("north_ref_${ref.name.lowercase()}"),
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = HairlineBorder)
+
+                    Text(
+                        text = stringResource(R.string.setting_coord_format),
+                        style = MaterialTheme.typography.labelLarge.copy(color = SlateTextPrimary),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CoordinateFormat.entries.forEach { format ->
+                            ChoiceChipPill(
+                                label = format.labelFa,
+                                selected = preferences.coordinateFormat == format,
+                                onClick = { viewModel.setCoordinateFormat(format) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("coord_fmt_${format.name.lowercase()}"),
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = HairlineBorder)
+
+                    SwitchSettingRow(
+                        label = stringResource(R.string.setting_show_compass_hud),
+                        checked = preferences.showCompassHud,
+                        onCheckedChange = viewModel::setShowCompassHud,
+                        testTag = "toggle_compass_hud",
+                    )
+                    SwitchSettingRow(
+                        label = stringResource(R.string.setting_show_altitude),
+                        checked = preferences.showAltitude,
+                        onCheckedChange = viewModel::setShowAltitude,
+                        testTag = "toggle_altitude",
+                    )
+                    SwitchSettingRow(
+                        label = stringResource(R.string.setting_show_pitch),
+                        checked = preferences.showPitch,
+                        onCheckedChange = viewModel::setShowPitch,
+                        testTag = "toggle_pitch",
+                    )
+
+                    Text(
+                        text = stringResource(R.string.compass_calibrate_tip),
+                        style = MaterialTheme.typography.bodySmall.copy(color = SolarAmber.copy(alpha = 0.9f)),
+                    )
+                }
+            }
+
+            // Section 2: Watermark card
+            SectionHeader(icon = Icons.Rounded.Layers, title = stringResource(R.string.section_watermark))
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ObsidianSurfaceHigh,
+                border = BorderStroke(1.dp, HairlineBorder),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SwitchSettingRow(
+                        label = stringResource(R.string.setting_show_watermark),
+                        checked = preferences.showWatermark,
+                        onCheckedChange = viewModel::setShowWatermark,
+                        testTag = "toggle_watermark",
+                    )
+
+                    Text(
+                        text = stringResource(R.string.setting_watermark_corner),
+                        style = MaterialTheme.typography.labelLarge.copy(color = SlateTextPrimary),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ChoiceChipPill(
+                                label = stringResource(WatermarkCorner.TOP_START.labelRes),
+                                selected = preferences.watermarkCorner == WatermarkCorner.TOP_START,
+                                onClick = { viewModel.setWatermarkCorner(WatermarkCorner.TOP_START) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ChoiceChipPill(
+                                label = stringResource(WatermarkCorner.TOP_END.labelRes),
+                                selected = preferences.watermarkCorner == WatermarkCorner.TOP_END,
+                                onClick = { viewModel.setWatermarkCorner(WatermarkCorner.TOP_END) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ChoiceChipPill(
+                                label = stringResource(WatermarkCorner.BOTTOM_START.labelRes),
+                                selected = preferences.watermarkCorner == WatermarkCorner.BOTTOM_START,
+                                onClick = { viewModel.setWatermarkCorner(WatermarkCorner.BOTTOM_START) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ChoiceChipPill(
+                                label = stringResource(WatermarkCorner.BOTTOM_END.labelRes),
+                                selected = preferences.watermarkCorner == WatermarkCorner.BOTTOM_END,
+                                onClick = { viewModel.setWatermarkCorner(WatermarkCorner.BOTTOM_END) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = HairlineBorder)
+
+                    SwitchSettingRow(
+                        label = stringResource(R.string.setting_show_clock),
+                        checked = preferences.showClock,
+                        onCheckedChange = viewModel::setShowClock,
+                        testTag = "toggle_clock",
+                    )
+                    SwitchSettingRow(
+                        label = stringResource(R.string.setting_show_creator),
+                        checked = preferences.showCreator,
+                        onCheckedChange = viewModel::setShowCreator,
+                        testTag = "toggle_creator",
+                    )
+                    SwitchSettingRow(
+                        label = stringResource(R.string.setting_persian_digits),
+                        checked = preferences.persianDigits,
+                        onCheckedChange = viewModel::setPersianDigits,
+                        testTag = "toggle_persian_digits",
+                    )
+                }
+            }
+
+            // Section 3: Camera & Video Quality
+            SectionHeader(icon = Icons.Rounded.Videocam, title = stringResource(R.string.section_camera))
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ObsidianSurfaceHigh,
+                border = BorderStroke(1.dp, HairlineBorder),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.setting_video_quality),
+                        style = MaterialTheme.typography.labelLarge.copy(color = SlateTextPrimary),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        VideoQualityOption.entries.forEach { q ->
+                            ChoiceChipPill(
+                                label = q.label,
+                                selected = preferences.videoQuality == q,
+                                onClick = { viewModel.setVideoQuality(q) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quality_${q.name.lowercase()}"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Section 4: About & Creator Credit
+            SectionHeader(icon = Icons.Rounded.Info, title = stringResource(R.string.section_about))
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ObsidianSurfaceHigh,
+                border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.35f)),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(
+                            painter = painterResource(id = R.drawable.shamscam_icon_1798132480845),
+                            contentDescription = stringResource(R.string.app_name),
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    color = SlateTextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                            )
+                            Text(
+                                text = stringResource(R.string.creator_credit),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    color = SolarAmber,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.about_description),
+                        style = MaterialTheme.typography.bodyMedium.copy(color = SlateTextSecondary),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(icon: ImageVector, title: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = SolarAmber,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(color = SlateTextPrimary),
+        )
+    }
+}
+
+@Composable
+private fun SwitchSettingRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clickable { onCheckedChange(!checked) }
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge.copy(color = SlateTextPrimary),
+            modifier = Modifier.weight(1f),
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = ObsidianBackground,
+                checkedTrackColor = SolarAmber,
+                uncheckedThumbColor = SlateTextSecondary,
+                uncheckedTrackColor = ObsidianBackground,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun ChoiceChipPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) SolarAmber.copy(alpha = 0.2f) else ObsidianBackground,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) SolarAmber else HairlineBorder,
+        ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = if (selected) SolarAmber else SlateTextSecondary,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                ),
+                maxLines = 1,
+            )
+        }
+    }
+}

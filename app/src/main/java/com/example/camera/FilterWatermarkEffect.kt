@@ -1,0 +1,566 @@
+package com.example.camera
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.SurfaceTexture
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLExt
+import android.opengl.EGLSurface
+import android.opengl.GLES11Ext
+import android.opengl.GLES20
+import android.opengl.GLUtils
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
+import android.util.Size
+import android.view.Surface
+import androidx.camera.core.CameraEffect
+import androidx.camera.core.SurfaceOutput
+import androidx.camera.core.SurfaceProcessor
+import androidx.camera.core.SurfaceRequest
+import com.example.core.CameraFilter
+import com.example.core.WatermarkCorner
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.util.concurrent.Executor
+
+/**
+ * Real-time GPU OpenGL ES 2.0 SurfaceProcessor for CameraX PREVIEW and VIDEO_CAPTURE.
+ * Runs the active 4x5 ColorMatrix shader on the camera OES stream and alpha-blends
+ * the Persian Canvas watermark card bitmap directly into both preview and recorded MP4 video.
+ */
+class FilterWatermarkEffect(
+    private val context: Context,
+    private val onError: (Throwable) -> Unit,
+) : SurfaceProcessor {
+
+    companion object {
+        private const val TAG = "FilterWatermarkEffect"
+
+        private const val CAMERA_VERTEX_SHADER = """
+            attribute vec4 aPosition;
+            attribute vec4 aTexCoord;
+            uniform mat4 uTexMatrix;
+            varying vec2 vTexCoord;
+            void main() {
+                gl_Position = aPosition;
+                vTexCoord = (uTexMatrix * aTexCoord).xy;
+            }
+        """
+
+        private const val CAMERA_FRAGMENT_SHADER = """
+            #extension GL_OES_EGL_image_external : require
+            precision mediump float;
+            varying vec2 vTexCoord;
+            uniform samplerExternalOES uTexture;
+            uniform vec3 uRowR;
+            uniform vec3 uRowG;
+            uniform vec3 uRowB;
+            uniform vec3 uOffset;
+            void main() {
+                vec4 src = texture2D(uTexture, vTexCoord);
+                vec3 c = src.rgb;
+                float r = clamp(dot(c, uRowR) + uOffset.r, 0.0, 1.0);
+                float g = clamp(dot(c, uRowG) + uOffset.g, 0.0, 1.0);
+                float b = clamp(dot(c, uRowB) + uOffset.b, 0.0, 1.0);
+                gl_FragColor = vec4(r, g, b, 1.0);
+            }
+        """
+
+        private const val OVERLAY_VERTEX_SHADER = """
+            attribute vec4 aPosition;
+            attribute vec2 aTexCoord;
+            varying vec2 vTexCoord;
+            void main() {
+                gl_Position = aPosition;
+                vTexCoord = aTexCoord;
+            }
+        """
+
+        private const val OVERLAY_FRAGMENT_SHADER = """
+            precision mediump float;
+            varying vec2 vTexCoord;
+            uniform sampler2D uOverlayTex;
+            void main() {
+                gl_FragColor = texture2D(uOverlayTex, vTexCoord);
+            }
+        """
+
+        private val FULL_QUAD_COORDS = floatArrayOf(
+            -1f, -1f,
+            1f, -1f,
+            -1f, 1f,
+            1f, 1f,
+        )
+
+        private val FULL_TEX_COORDS = floatArrayOf(
+            0f, 0f,
+            1f, 0f,
+            0f, 1f,
+            1f, 1f,
+        )
+    }
+
+    private val glThread = HandlerThread("ShamsCamGL").apply { start() }
+    val glHandler = Handler(glThread.looper)
+    val glExecutor = Executor { command -> glHandler.post(command) }
+
+    private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
+    private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
+    private var eglConfig: EGLConfig? = null
+    private var pbufferSurface: EGLSurface = EGL14.EGL_NO_SURFACE
+
+    private var cameraProgram = 0
+    private var overlayProgram = 0
+    private var cameraTexId = 0
+    private var overlayTexId = 0
+
+    private var aCamPos = 0
+    private var aCamTex = 0
+    private var uTexMatrix = 0
+    private var uRowR = 0
+    private var uRowG = 0
+    private var uRowB = 0
+    private var uOffset = 0
+
+    private var aOvPos = 0
+    private var aOvTex = 0
+    private var uOverlayTex = 0
+
+    private val fullQuadBuf: FloatBuffer = createFloatBuffer(FULL_QUAD_COORDS)
+    private val fullTexBuf: FloatBuffer = createFloatBuffer(FULL_TEX_COORDS)
+    private val overlayQuadBuf: FloatBuffer = createFloatBuffer(FloatArray(8))
+    private val overlayTexBuf: FloatBuffer = createFloatBuffer(
+        floatArrayOf(
+            0f, 1f,
+            1f, 1f,
+            0f, 0f,
+            1f, 0f,
+        ),
+    )
+
+    private val surfaceTexMatrix = FloatArray(16)
+    private val outputTexMatrix = FloatArray(16)
+
+    private var inputSurfaceTexture: SurfaceTexture? = null
+    private var inputSurface: Surface? = null
+    private val outputSurfaces = mutableMapOf<SurfaceOutput, EGLSurface>()
+
+    @Volatile
+    private var currentFilter: CameraFilter = CameraFilter.NATURAL
+
+    @Volatile
+    private var watermarkEnabled: Boolean = true
+
+    @Volatile
+    private var watermarkCorner: WatermarkCorner = WatermarkCorner.BOTTOM_END
+
+    @Volatile
+    private var pendingWatermarkBitmap: Bitmap? = null
+    private var watermarkTexWidth = 0
+    private var watermarkTexHeight = 0
+    private var isInitialized = false
+    private var isReleased = false
+
+    fun createCameraEffect(): CameraEffect {
+        return object : CameraEffect(
+            CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE,
+            glExecutor,
+            this,
+            { throwable ->
+                Log.e(TAG, "CameraEffect error", throwable)
+                onError(throwable)
+            },
+        ) {}
+    }
+
+    fun setFilter(filter: CameraFilter) {
+        currentFilter = filter
+    }
+
+    fun setWatermarkEnabled(enabled: Boolean, corner: WatermarkCorner) {
+        watermarkEnabled = enabled
+        watermarkCorner = corner
+    }
+
+    fun updateWatermarkBitmap(bitmap: Bitmap) {
+        if (isReleased) {
+            bitmap.recycle()
+            return
+        }
+        val previous = pendingWatermarkBitmap
+        pendingWatermarkBitmap = bitmap
+        if (previous != null && previous !== bitmap && !previous.isRecycled) {
+            previous.recycle()
+        }
+    }
+
+    override fun onInputSurface(request: SurfaceRequest) {
+        if (isReleased) {
+            request.willNotProvideSurface()
+            return
+        }
+        try {
+            ensureGlInitialized()
+            val resolution: Size = request.resolution
+            val st = SurfaceTexture(cameraTexId).apply {
+                setDefaultBufferSize(resolution.width, resolution.height)
+                setOnFrameAvailableListener({ renderFrame() }, glHandler)
+            }
+            val surface = Surface(st)
+            inputSurfaceTexture = st
+            inputSurface = surface
+            request.provideSurface(surface, glExecutor) {
+                st.setOnFrameAvailableListener(null)
+                st.release()
+                surface.release()
+                if (inputSurfaceTexture === st) inputSurfaceTexture = null
+                if (inputSurface === surface) inputSurface = null
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to initialize GL input surface", t)
+            request.willNotProvideSurface()
+            onError(t)
+        }
+    }
+
+    override fun onOutputSurface(surfaceOutput: SurfaceOutput) {
+        if (isReleased) {
+            surfaceOutput.close()
+            return
+        }
+        try {
+            ensureGlInitialized()
+            val surface = surfaceOutput.getSurface(glExecutor) {
+                surfaceOutput.close()
+                outputSurfaces.remove(surfaceOutput)?.let { eglSurf ->
+                    if (eglDisplay != EGL14.EGL_NO_DISPLAY && eglSurf != EGL14.EGL_NO_SURFACE) {
+                        EGL14.eglDestroySurface(eglDisplay, eglSurf)
+                    }
+                }
+            }
+            val surfaceAttribs = intArrayOf(EGL14.EGL_NONE)
+            val eglSurf = EGL14.eglCreateWindowSurface(eglDisplay, eglConfig, surface, surfaceAttribs, 0)
+            if (eglSurf == null || eglSurf == EGL14.EGL_NO_SURFACE) {
+                throw IllegalStateException("eglCreateWindowSurface failed: ${EGL14.eglGetError()}")
+            }
+            outputSurfaces[surfaceOutput] = eglSurf
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to create EGL output surface", t)
+            surfaceOutput.close()
+            onError(t)
+        }
+    }
+
+    private fun renderFrame() {
+        val st = inputSurfaceTexture ?: return
+        if (isReleased || !isInitialized) return
+        try {
+            st.updateTexImage()
+            st.getTransformMatrix(surfaceTexMatrix)
+
+            // Upload refreshed Persian watermark card bitmap if available
+            val pending = pendingWatermarkBitmap
+            if (pending != null && !pending.isRecycled) {
+                pendingWatermarkBitmap = null
+                uploadOverlayTexture(pending)
+                pending.recycle()
+            }
+
+            if (outputSurfaces.isEmpty()) return
+
+            val filterMatrix = currentFilter.matrix
+            val timestamp = st.timestamp
+
+            for ((output, eglSurface) in outputSurfaces.entries) {
+                if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
+                    continue
+                }
+                val size = output.size
+                GLES20.glViewport(0, 0, size.width, size.height)
+                GLES20.glClearColor(0f, 0f, 0f, 1f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+
+                output.updateTransformMatrix(outputTexMatrix, surfaceTexMatrix)
+
+                // Draw filtered camera stream
+                GLES20.glDisable(GLES20.GL_BLEND)
+                GLES20.glUseProgram(cameraProgram)
+
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
+
+                fullQuadBuf.position(0)
+                GLES20.glEnableVertexAttribArray(aCamPos)
+                GLES20.glVertexAttribPointer(aCamPos, 2, GLES20.GL_FLOAT, false, 0, fullQuadBuf)
+
+                fullTexBuf.position(0)
+                GLES20.glEnableVertexAttribArray(aCamTex)
+                GLES20.glVertexAttribPointer(aCamTex, 2, GLES20.GL_FLOAT, false, 0, fullTexBuf)
+
+                GLES20.glUniformMatrix4fv(uTexMatrix, 1, false, outputTexMatrix, 0)
+                GLES20.glUniform3f(uRowR, filterMatrix[0], filterMatrix[1], filterMatrix[2])
+                GLES20.glUniform3f(uRowG, filterMatrix[5], filterMatrix[6], filterMatrix[7])
+                GLES20.glUniform3f(uRowB, filterMatrix[10], filterMatrix[11], filterMatrix[12])
+                GLES20.glUniform3f(
+                    uOffset,
+                    filterMatrix[4] / 255f,
+                    filterMatrix[9] / 255f,
+                    filterMatrix[14] / 255f,
+                )
+
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                GLES20.glDisableVertexAttribArray(aCamPos)
+                GLES20.glDisableVertexAttribArray(aCamTex)
+
+                // Draw Persian watermark card on recorded video frames (PREVIEW already renders live Compose card cleanly)
+                val isVideoTarget = (output.targets and CameraEffect.VIDEO_CAPTURE) != 0
+                if (isVideoTarget && watermarkEnabled && watermarkTexWidth > 0 && watermarkTexHeight > 0) {
+                    drawWatermarkOverlay(size.width, size.height)
+                }
+
+                EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, timestamp)
+                EGL14.eglSwapBuffers(eglDisplay, eglSurface)
+            }
+
+            if (pbufferSurface != EGL14.EGL_NO_SURFACE) {
+                EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "renderFrame error", t)
+        }
+    }
+
+    private fun drawWatermarkOverlay(surfaceWidth: Int, surfaceHeight: Int) {
+        val targetWidthPx = (surfaceWidth.coerceAtMost(surfaceHeight) * 0.62f).coerceAtLeast(180f)
+        val aspect = watermarkTexHeight.toFloat() / watermarkTexWidth.toFloat()
+        val targetHeightPx = targetWidthPx * aspect
+        val marginPx = surfaceWidth.coerceAtMost(surfaceHeight) * 0.035f
+
+        // Convert pixel rect into NDC (-1..1). In RTL, END = left, START = right.
+        val leftPx: Float
+        val bottomPx: Float
+        when (watermarkCorner) {
+            WatermarkCorner.BOTTOM_END -> {
+                leftPx = marginPx
+                bottomPx = marginPx
+            }
+            WatermarkCorner.BOTTOM_START -> {
+                leftPx = surfaceWidth - targetWidthPx - marginPx
+                bottomPx = marginPx
+            }
+            WatermarkCorner.TOP_END -> {
+                leftPx = marginPx
+                bottomPx = surfaceHeight - targetHeightPx - marginPx
+            }
+            WatermarkCorner.TOP_START -> {
+                leftPx = surfaceWidth - targetWidthPx - marginPx
+                bottomPx = surfaceHeight - targetHeightPx - marginPx
+            }
+        }
+
+        val x0 = (leftPx / surfaceWidth) * 2f - 1f
+        val x1 = ((leftPx + targetWidthPx) / surfaceWidth) * 2f - 1f
+        val y0 = (bottomPx / surfaceHeight) * 2f - 1f
+        val y1 = ((bottomPx + targetHeightPx) / surfaceHeight) * 2f - 1f
+
+        val quad = floatArrayOf(
+            x0, y0,
+            x1, y0,
+            x0, y1,
+            x1, y1,
+        )
+        overlayQuadBuf.position(0)
+        overlayQuadBuf.put(quad)
+        overlayQuadBuf.position(0)
+
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+
+        GLES20.glUseProgram(overlayProgram)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexId)
+        GLES20.glUniform1i(uOverlayTex, 1)
+
+        GLES20.glEnableVertexAttribArray(aOvPos)
+        GLES20.glVertexAttribPointer(aOvPos, 2, GLES20.GL_FLOAT, false, 0, overlayQuadBuf)
+
+        overlayTexBuf.position(0)
+        GLES20.glEnableVertexAttribArray(aOvTex)
+        GLES20.glVertexAttribPointer(aOvTex, 2, GLES20.GL_FLOAT, false, 0, overlayTexBuf)
+
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+        GLES20.glDisableVertexAttribArray(aOvPos)
+        GLES20.glDisableVertexAttribArray(aOvTex)
+        GLES20.glDisable(GLES20.GL_BLEND)
+    }
+
+    private fun uploadOverlayTexture(bitmap: Bitmap) {
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexId)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+        watermarkTexWidth = bitmap.width
+        watermarkTexHeight = bitmap.height
+    }
+
+    private fun ensureGlInitialized() {
+        if (isInitialized) return
+
+        eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        if (eglDisplay == EGL14.EGL_NO_DISPLAY) {
+            throw IllegalStateException("Unable to get EGL14 display")
+        }
+        val version = IntArray(2)
+        if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) {
+            throw IllegalStateException("Unable to initialize EGL14")
+        }
+
+        val configAttribs = intArrayOf(
+            EGL14.EGL_RED_SIZE, 8,
+            EGL14.EGL_GREEN_SIZE, 8,
+            EGL14.EGL_BLUE_SIZE, 8,
+            EGL14.EGL_ALPHA_SIZE, 8,
+            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+            EGL_RECORDABLE_ANDROID, 1,
+            EGL14.EGL_NONE,
+        )
+        val configs = arrayOfNulls<EGLConfig>(1)
+        val numConfigs = IntArray(1)
+        if (!EGL14.eglChooseConfig(eglDisplay, configAttribs, 0, configs, 0, 1, numConfigs, 0) || numConfigs[0] == null) {
+            throw IllegalStateException("Unable to find RGB8888 recordable EGL config")
+        }
+        eglConfig = configs[0]
+
+        val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
+        eglContext = EGL14.eglCreateContext(eglDisplay, eglConfig, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+        if (eglContext == EGL14.EGL_NO_CONTEXT) {
+            throw IllegalStateException("Unable to create EGL context")
+        }
+
+        val pbufAttribs = intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE)
+        pbufferSurface = EGL14.eglCreatePbufferSurface(eglDisplay, eglConfig, pbufAttribs, 0)
+        EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)
+
+        cameraProgram = linkProgram(CAMERA_VERTEX_SHADER, CAMERA_FRAGMENT_SHADER)
+        aCamPos = GLES20.glGetAttribLocation(cameraProgram, "aPosition")
+        aCamTex = GLES20.glGetAttribLocation(cameraProgram, "aTexCoord")
+        uTexMatrix = GLES20.glGetUniformLocation(cameraProgram, "uTexMatrix")
+        uRowR = GLES20.glGetUniformLocation(cameraProgram, "uRowR")
+        uRowG = GLES20.glGetUniformLocation(cameraProgram, "uRowG")
+        uRowB = GLES20.glGetUniformLocation(cameraProgram, "uRowB")
+        uOffset = GLES20.glGetUniformLocation(cameraProgram, "uOffset")
+
+        overlayProgram = linkProgram(OVERLAY_VERTEX_SHADER, OVERLAY_FRAGMENT_SHADER)
+        aOvPos = GLES20.glGetAttribLocation(overlayProgram, "aPosition")
+        aOvTex = GLES20.glGetAttribLocation(overlayProgram, "aTexCoord")
+        uOverlayTex = GLES20.glGetUniformLocation(overlayProgram, "uOverlayTex")
+
+        val texIds = IntArray(2)
+        GLES20.glGenTextures(2, texIds, 0)
+        cameraTexId = texIds[0]
+        overlayTexId = texIds[1]
+
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+
+        isInitialized = true
+    }
+
+    private fun linkProgram(vertSrc: String, fragSrc: String): Int {
+        val vs = compileShader(GLES20.GL_VERTEX_SHADER, vertSrc)
+        val fs = compileShader(GLES20.GL_FRAGMENT_SHADER, fragSrc)
+        val prog = GLES20.glCreateProgram()
+        GLES20.glAttachShader(prog, vs)
+        GLES20.glAttachShader(prog, fs)
+        GLES20.glLinkProgram(prog)
+        val status = IntArray(1)
+        GLES20.glGetProgramiv(prog, GLES20.GL_LINK_STATUS, status, 0)
+        if (status[0] == 0) {
+            val info = GLES20.glGetProgramInfoLog(prog)
+            GLES20.glDeleteProgram(prog)
+            throw IllegalStateException("Program link failed: $info")
+        }
+        GLES20.glDeleteShader(vs)
+        GLES20.glDeleteShader(fs)
+        return prog
+    }
+
+    private fun compileShader(type: Int, src: String): Int {
+        val shader = GLES20.glCreateShader(type)
+        GLES20.glShaderSource(shader, src)
+        GLES20.glCompileShader(shader)
+        val status = IntArray(1)
+        GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, status, 0)
+        if (status[0] == 0) {
+            val info = GLES20.glGetShaderInfoLog(shader)
+            GLES20.glDeleteShader(shader)
+            throw IllegalStateException("Shader compile failed: $info")
+        }
+        return shader
+    }
+
+    private fun createFloatBuffer(data: FloatArray): FloatBuffer =
+        ByteBuffer.allocateDirect(data.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .apply {
+                put(data)
+                position(0)
+            }
+
+    fun release() {
+        isReleased = true
+        glHandler.post {
+            inputSurfaceTexture?.setOnFrameAvailableListener(null)
+            inputSurfaceTexture?.release()
+            inputSurfaceTexture = null
+            inputSurface?.release()
+            inputSurface = null
+
+            for ((out, eglSurf) in outputSurfaces) {
+                if (eglDisplay != EGL14.EGL_NO_DISPLAY && eglSurf != EGL14.EGL_NO_SURFACE) {
+                    EGL14.eglDestroySurface(eglDisplay, eglSurf)
+                }
+                out.close()
+            }
+            outputSurfaces.clear()
+
+            pendingWatermarkBitmap?.takeIf { !it.isRecycled }?.recycle()
+            pendingWatermarkBitmap = null
+
+            if (isInitialized && eglDisplay != EGL14.EGL_NO_DISPLAY) {
+                EGL14.eglMakeCurrent(
+                    eglDisplay,
+                    EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_CONTEXT,
+                )
+                if (pbufferSurface != EGL14.EGL_NO_SURFACE) {
+                    EGL14.eglDestroySurface(eglDisplay, pbufferSurface)
+                }
+                if (eglContext != EGL14.EGL_NO_CONTEXT) {
+                    EGL14.eglDestroyContext(eglDisplay, eglContext)
+                }
+                EGL14.eglTerminate(eglDisplay)
+            }
+            eglDisplay = EGL14.EGL_NO_DISPLAY
+            eglContext = EGL14.EGL_NO_CONTEXT
+            pbufferSurface = EGL14.EGL_NO_SURFACE
+            isInitialized = false
+            glThread.quitSafely()
+        }
+    }
+}
+
+private const val EGL_RECORDABLE_ANDROID = 0x3142

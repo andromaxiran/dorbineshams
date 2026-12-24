@@ -1,0 +1,6 @@
+{
+  "name": "دوربین شمس",
+  "description": "اپ دوربین عکسبرداری و فیلم‌برداری زمین‌شناسی با فیلترهای زنده، قطب‌نما، ارتفاع، مختصات GPS و واترمارک تقویم شمسی — سازنده احمد شمسایی",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

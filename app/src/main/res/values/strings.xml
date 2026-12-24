@@ -1,0 +1,117 @@
+<resources>
+    <string name="app_name">دوربین شمس</string>
+    <string name="creator_name">احمد شمسایی</string>
+    <string name="creator_credit">سازنده: احمد شمسایی</string>
+
+    <!-- Modes -->
+    <string name="mode_photo">عکاسی</string>
+    <string name="mode_video">فیلم‌برداری</string>
+
+    <!-- Filters -->
+    <string name="filter_natural">طبیعی</string>
+    <string name="filter_warm_solar">گرم خورشیدی</string>
+    <string name="filter_cool_cinema">سرد سینمایی</string>
+    <string name="filter_bw">سیاه‌وسفید</string>
+    <string name="filter_vintage">نوستالژی</string>
+    <string name="filter_vivid">زنده</string>
+    <string name="filter_sunset">طلایی غروب</string>
+    <string name="filter_moody">تیره دراماتیک</string>
+
+    <!-- Controls & accessibility -->
+    <string name="cd_shutter_photo">گرفتن عکس</string>
+    <string name="cd_shutter_video_start">شروع فیلم‌برداری</string>
+    <string name="cd_shutter_video_stop">توقف فیلم‌برداری</string>
+    <string name="cd_pause_recording">مکث در ضبط</string>
+    <string name="cd_resume_recording">ادامه ضبط</string>
+    <string name="cd_switch_camera">تعویض دوربین</string>
+    <string name="cd_flash">تغییر وضعیت فلاش</string>
+    <string name="cd_grid">خطوط راهنما</string>
+    <string name="cd_compass_hud">نمایش نوار قطب‌نما</string>
+    <string name="cd_settings">تنظیمات</string>
+    <string name="cd_gallery">گالری</string>
+    <string name="cd_back">بازگشت</string>
+    <string name="cd_share">اشتراک‌گذاری</string>
+    <string name="cd_delete">حذف</string>
+    <string name="cd_play">پخش</string>
+    <string name="cd_pause">توقف</string>
+    <string name="cd_info">جزئیات زمین‌شناسی</string>
+
+    <!-- Permissions -->
+    <string name="perm_title">دسترسی‌های مورد نیاز دوربین شمس</string>
+    <string name="perm_subtitle">برای عکسبرداری، فیلم‌برداری با صدا و ثبت دقیق موقعیت GPS و جهت شمال حقیقی در مستندسازی زمین‌شناسی، لطفاً مجوزهای زیر را تأیید کنید.</string>
+    <string name="perm_camera_title">دوربین</string>
+    <string name="perm_camera_desc">برای پیش‌نمایش زنده، فیلترهای رنگی و ثبت عکس و فیلم</string>
+    <string name="perm_audio_title">میکروفون</string>
+    <string name="perm_audio_desc">برای ضبط صدای محیط و یادداشت صوتی روی ویدیوها</string>
+    <string name="perm_location_title">موقعیت مکانی (GPS)</string>
+    <string name="perm_location_desc">برای ثبت مختصات، ارتفاع از سطح دریا و محاسبه شمال حقیقی</string>
+    <string name="perm_grant_button">فعال‌سازی دسترسی‌ها</string>
+    <string name="perm_open_settings">باز کردن تنظیمات گوشی</string>
+    <string name="perm_no_camera_warning">بدون مجوز دوربین امکان نمایش تصویر زنده وجود ندارد.</string>
+    <string name="perm_muted_recording">مجوز میکروفون داده نشده؛ فیلم بدون صدا ضبط می‌شود.</string>
+
+    <!-- GPS & Compass -->
+    <string name="gps_waiting">در انتظار سیگنال GPS…</string>
+    <string name="gps_denied">بدون مجوز GPS</string>
+    <string name="gps_ready">GPS فعال</string>
+    <string name="compass_unavailable">سنسور قطب‌نما در دسترس نیست</string>
+    <string name="compass_calibrate_short">کالیبره قطب‌نما</string>
+    <string name="compass_calibrate_tip">تداخل مغناطیسی تشخیص داده شد؛ گوشی را دور از فلزات و چکش زمین‌شناسی به شکل عدد ۸ حرکت دهید.</string>
+    <string name="north_true">شمال حقیقی</string>
+    <string name="north_magnetic">شمال مغناطیسی</string>
+    <string name="north_true_short">حقیقی</string>
+    <string name="north_magnetic_short">مغناطیسی</string>
+
+    <!-- Gallery -->
+    <string name="gallery_title">گالری دوربین شمس</string>
+    <string name="gallery_all">همه</string>
+    <string name="gallery_photos">عکس‌ها</string>
+    <string name="gallery_videos">فیلم‌ها</string>
+    <string name="gallery_empty_title">هنوز فایلی ثبت نشده است</string>
+    <string name="gallery_empty_subtitle">اولین عکس یا فیلم خود را با فیلتر زنده، تاریخ شمسی و جهت قطب‌نما ثبت کنید.</string>
+    <string name="gallery_open_camera">بازگشت به دوربین</string>
+    <string name="delete_confirm_title">حذف فایل</string>
+    <string name="delete_confirm_message">آیا از حذف این فایل از گالری گوشی اطمینان دارید؟</string>
+    <string name="confirm_delete">حذف شود</string>
+    <string name="cancel">انصراف</string>
+
+    <!-- Status messages -->
+    <string name="photo_saved">عکس با واترمارک و متادیتا ذخیره شد</string>
+    <string name="video_saved">فیلم در گالری ذخیره شد</string>
+    <string name="capture_error">خطا در ثبت تصویر. دوباره تلاش کنید.</string>
+    <string name="recording_error">خطا در ضبط ویدیو.</string>
+    <string name="no_camera_found">دوربینی روی این دستگاه یافت نشد.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">تنظیمات میدانی و واترمارک</string>
+    <string name="section_geology">زمین‌شناسی و قطب‌نما</string>
+    <string name="section_watermark">کارت واترمارک</string>
+    <string name="section_camera">دوربین و ویدیو</string>
+    <string name="section_about">درباره برنامه</string>
+    <string name="setting_north_ref">مرجع جهت قطب‌نما</string>
+    <string name="setting_coord_format">قالب مختصات</string>
+    <string name="setting_show_compass_hud">نمایش نوار قطب‌نما در بالا</string>
+    <string name="setting_show_altitude">نمایش ارتفاع از سطح دریا</string>
+    <string name="setting_show_pitch">نمایش زاویه شیب دوربین</string>
+    <string name="setting_show_watermark">فعال بودن واترمارک روی خروجی</string>
+    <string name="setting_watermark_corner">محل کارت واترمارک</string>
+    <string name="setting_show_clock">نمایش ساعت زنده</string>
+    <string name="setting_show_creator">نمایش نام سازنده روی کارت</string>
+    <string name="setting_persian_digits">استفاده از ارقام فارسی</string>
+    <string name="setting_video_quality">کیفیت فیلم‌برداری</string>
+    <string name="corner_bottom_end">پایین‌راست</string>
+    <string name="corner_bottom_start">پایین‌چپ</string>
+    <string name="corner_top_end">بالاراست</string>
+    <string name="corner_top_start">بالاچپ</string>
+    <string name="about_description">ابزار عکسبرداری و فیلم‌برداری میدانی برای زمین‌شناسان و پژوهشگران علوم زمین، مجهز به فیلترهای رنگی زنده، تقویم شمسی، مختصات و ارتفاع GPS، قطب‌نمای دقیق و ثبت جهت دوربین در EXIF.</string>
+
+    <!-- Metadata sheet -->
+    <string name="meta_title">اطلاعات زمین‌شناسی و فایل</string>
+    <string name="meta_type">نوع فایل</string>
+    <string name="meta_date">تاریخ شمسی</string>
+    <string name="meta_direction">جهت دوربین (آزیموت)</string>
+    <string name="meta_coordinates">مختصات جغرافیایی</string>
+    <string name="meta_altitude">ارتفاع از سطح دریا</string>
+    <string name="meta_duration">مدت ویدیو</string>
+    <string name="meta_unknown">ثبت نشده</string>
+</resources>
