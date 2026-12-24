@@ -178,6 +178,8 @@ data class LocationReading(
     val accuracyMeters: Float? = null,
     val timestampMillis: Long = 0L,
     val permissionGranted: Boolean = false,
+    val isProviderEnabled: Boolean = true,
+    val provider: String? = null,
 ) {
     val hasFix: Boolean
         get() = latitude != null && longitude != null

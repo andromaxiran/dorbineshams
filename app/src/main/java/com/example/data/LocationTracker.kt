@@ -7,7 +7,9 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.example.core.LocationReading
@@ -17,10 +19,15 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/**
+ * Dual-pipeline location tracker combining native Android [LocationManager] (direct hardware
+ * GNSS/GPS, works offline and without Google Play Services) with [FusedLocationProviderClient].
+ */
 class LocationTracker(private val context: Context) {
 
     private val fusedClient: FusedLocationProviderClient =
@@ -32,120 +39,273 @@ class LocationTracker(private val context: Context) {
     val reading: StateFlow<LocationReading> = _reading.asStateFlow()
 
     private var isTracking = false
+    private var fusedRegistered = false
+    private val registeredNativeProviders = mutableSetOf<String>()
+    private var bestLocation: Location? = null
+    private var fusedTokenSource: CancellationTokenSource? = null
+    private var nativeCancelSignal: CancellationSignal? = null
 
     private val fusedCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
-            result.lastLocation?.let(::publishLocation)
+            result.locations.forEach(::considerLocation)
+            result.lastLocation?.let(::considerLocation)
         }
     }
 
-    private val fallbackListener = object : LocationListener {
+    private val nativeListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            publishLocation(location)
+            considerLocation(location)
         }
 
         @Deprecated("Deprecated in Java")
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-        override fun onProviderEnabled(provider: String) = Unit
-        override fun onProviderDisabled(provider: String) = Unit
+
+        override fun onProviderEnabled(provider: String) {
+            _reading.value = _reading.value.copy(isProviderEnabled = isLocationServiceEnabled())
+            if (isTracking && hasLocationPermission()) {
+                attachNativeProviderIfNeeded(provider, hasFinePermission())
+                requestImmediateNativeFix(provider)
+            }
+        }
+
+        override fun onProviderDisabled(provider: String) {
+            registeredNativeProviders.remove(provider)
+            _reading.value = _reading.value.copy(isProviderEnabled = isLocationServiceEnabled())
+        }
     }
 
-    fun hasLocationPermission(): Boolean {
-        val fine = ContextCompat.checkSelfPermission(
+    fun hasLocationPermission(): Boolean = hasFinePermission() || hasCoarsePermission()
+
+    private fun hasFinePermission(): Boolean =
+        ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.ACCESS_FINE_LOCATION,
         ) == PackageManager.PERMISSION_GRANTED
-        val coarse = ContextCompat.checkSelfPermission(
+
+    private fun hasCoarsePermission(): Boolean =
+        ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.ACCESS_COARSE_LOCATION,
         ) == PackageManager.PERMISSION_GRANTED
-        return fine || coarse
+
+    fun isLocationServiceEnabled(): Boolean {
+        val manager = locationManager ?: return false
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                manager.isLocationEnabled
+            } else {
+                manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            }
+        }.getOrDefault(false)
     }
 
     @SuppressLint("MissingPermission")
     fun start() {
         val granted = hasLocationPermission()
+        val enabled = isLocationServiceEnabled()
         if (!granted) {
-            _reading.value = LocationReading(permissionGranted = false)
+            stop()
+            _reading.value = LocationReading(
+                permissionGranted = false,
+                isProviderEnabled = enabled,
+            )
             return
         }
-        if (isTracking) return
+
         isTracking = true
-        _reading.value = _reading.value.copy(permissionGranted = true)
+        _reading.value = _reading.value.copy(
+            permissionGranted = true,
+            isProviderEnabled = enabled,
+        )
 
-        val hasFine = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION,
-        ) == PackageManager.PERMISSION_GRANTED
+        val hasFine = hasFinePermission()
 
-        // Try FusedLocationProviderClient first
-        runCatching {
-            fusedClient.lastLocation.addOnSuccessListener { loc ->
-                loc?.let(::publishLocation)
-            }
-            val request = LocationRequest.Builder(
-                if (hasFine) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-                1500L,
-            )
-                .setMinUpdateIntervalMillis(1000L)
-                .setMinUpdateDistanceMeters(0.5f)
-                .build()
-            fusedClient.requestLocationUpdates(request, fusedCallback, Looper.getMainLooper())
-        }.onFailure {
-            startFallbackLocationManager(hasFine)
+        // Always attach native LocationManager providers directly so hardware GPS works even
+        // when Google Play Services is unavailable, blocked, or offline in the field.
+        seedFromLastKnownNative(hasFine)
+        attachAllNativeProviders(hasFine)
+        if (!(_reading.value.hasFix)) {
+            requestImmediateNativeFix(LocationManager.GPS_PROVIDER)
+            requestImmediateNativeFix(LocationManager.NETWORK_PROVIDER)
         }
 
-        // Also seed from LocationManager last known location if available
+        // Also run FusedLocationProviderClient in parallel for fast network/Wi-Fi/GNSS fusion.
+        attachFusedClient(hasFine)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun seedFromLastKnownNative(hasFine: Boolean) {
+        val manager = locationManager ?: return
+        val candidates = buildList {
+            if (hasFine) add(LocationManager.GPS_PROVIDER)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            add(LocationManager.NETWORK_PROVIDER)
+            add(LocationManager.PASSIVE_PROVIDER)
+        }
+        val available = runCatching { manager.allProviders }.getOrDefault(emptyList())
+        candidates
+            .filter { it in available }
+            .mapNotNull { provider -> runCatching { manager.getLastKnownLocation(provider) }.getOrNull() }
+            .sortedBy { it.time }
+            .forEach(::considerLocation)
+    }
+
+    private fun attachAllNativeProviders(hasFine: Boolean) {
+        val manager = locationManager ?: return
+        val available = runCatching { manager.allProviders }.getOrDefault(emptyList())
+        val targets = buildList {
+            if (hasFine) add(LocationManager.GPS_PROVIDER)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            add(LocationManager.NETWORK_PROVIDER)
+            add(LocationManager.PASSIVE_PROVIDER)
+        }
+        targets.filter { it in available }.forEach { provider ->
+            attachNativeProviderIfNeeded(provider, hasFine)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun attachNativeProviderIfNeeded(provider: String, hasFine: Boolean) {
+        val manager = locationManager ?: return
+        if (provider in registeredNativeProviders) return
+        if (provider == LocationManager.GPS_PROVIDER && !hasFine) return
+
+        val enabled = runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
+        if (!enabled && provider != LocationManager.PASSIVE_PROVIDER) return
+
+        val minTimeMs = when (provider) {
+            LocationManager.GPS_PROVIDER -> 1000L
+            LocationManager.PASSIVE_PROVIDER -> 1000L
+            else -> 1500L
+        }
+        // minDistance = 0f guarantees stationary updates and immediate initial GNSS locks
         runCatching {
-            val gpsLast = if (hasFine) locationManager?.getLastKnownLocation(LocationManager.GPS_PROVIDER) else null
-            val netLast = locationManager?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            val best = listOfNotNull(gpsLast, netLast).maxByOrNull { it.time }
-            if (best != null && !_reading.value.hasFix) {
-                publishLocation(best)
+            manager.requestLocationUpdates(
+                provider,
+                minTimeMs,
+                0f,
+                nativeListener,
+                Looper.getMainLooper(),
+            )
+            registeredNativeProviders.add(provider)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun requestImmediateNativeFix(provider: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val manager = locationManager ?: return
+        if (provider == LocationManager.GPS_PROVIDER && !hasFinePermission()) return
+        val isAvailable = runCatching {
+            provider in manager.allProviders && manager.isProviderEnabled(provider)
+        }.getOrDefault(false)
+        if (!isAvailable) return
+
+        val signal = nativeCancelSignal ?: CancellationSignal().also { nativeCancelSignal = it }
+        runCatching {
+            manager.getCurrentLocation(
+                provider,
+                signal,
+                ContextCompat.getMainExecutor(context),
+            ) { loc ->
+                loc?.let(::considerLocation)
             }
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun startFallbackLocationManager(hasFine: Boolean) {
-        val manager = locationManager ?: return
+    private fun attachFusedClient(hasFine: Boolean) {
+        if (fusedRegistered) return
         runCatching {
-            if (hasFine && manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                manager.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER,
-                    1500L,
-                    0.5f,
-                    fallbackListener,
-                    Looper.getMainLooper(),
-                )
+            fusedClient.lastLocation
+                .addOnSuccessListener { loc -> loc?.let(::considerLocation) }
+
+            val priority = if (hasFine) {
+                Priority.PRIORITY_HIGH_ACCURACY
+            } else {
+                Priority.PRIORITY_BALANCED_POWER_ACCURACY
             }
-            if (manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                manager.requestLocationUpdates(
-                    LocationManager.NETWORK_PROVIDER,
-                    2500L,
-                    2f,
-                    fallbackListener,
-                    Looper.getMainLooper(),
-                )
-            }
+
+            fusedTokenSource?.cancel()
+            val tokenSource = CancellationTokenSource()
+            fusedTokenSource = tokenSource
+            fusedClient.getCurrentLocation(priority, tokenSource.token)
+                .addOnSuccessListener { loc -> loc?.let(::considerLocation) }
+
+            val request = LocationRequest.Builder(priority, 1500L)
+                .setMinUpdateIntervalMillis(1000L)
+                .setMinUpdateDistanceMeters(0f)
+                .setWaitForAccurateLocation(false)
+                .build()
+
+            fusedClient.requestLocationUpdates(request, fusedCallback, Looper.getMainLooper())
+                .addOnSuccessListener { fusedRegistered = true }
+                .addOnFailureListener { fusedRegistered = false }
         }
     }
 
     fun stop() {
-        if (!isTracking) return
         isTracking = false
+        fusedRegistered = false
+        registeredNativeProviders.clear()
+        fusedTokenSource?.cancel()
+        fusedTokenSource = null
+        nativeCancelSignal?.cancel()
+        nativeCancelSignal = null
         runCatching { fusedClient.removeLocationUpdates(fusedCallback) }
-        runCatching { locationManager?.removeUpdates(fallbackListener) }
+        runCatching { locationManager?.removeUpdates(nativeListener) }
     }
 
-    private fun publishLocation(location: Location) {
-        _reading.value = LocationReading(
-            latitude = location.latitude,
-            longitude = location.longitude,
-            altitudeMeters = if (location.hasAltitude()) location.altitude else null,
-            accuracyMeters = if (location.hasAccuracy()) location.accuracy else null,
-            timestampMillis = location.time,
-            permissionGranted = true,
-        )
+    private fun considerLocation(incoming: Location) {
+        val current = bestLocation
+        if (current == null || isBetterLocation(incoming, current)) {
+            bestLocation = incoming
+            _reading.value = LocationReading(
+                latitude = incoming.latitude,
+                longitude = incoming.longitude,
+                altitudeMeters = if (incoming.hasAltitude()) incoming.altitude else null,
+                accuracyMeters = if (incoming.hasAccuracy()) incoming.accuracy else null,
+                timestampMillis = incoming.time,
+                permissionGranted = true,
+                isProviderEnabled = isLocationServiceEnabled(),
+                provider = incoming.provider,
+            )
+        }
+    }
+
+    /**
+     * Prevents coarse network fixes from overwriting a fresher/sharper hardware GPS fix while
+     * still accepting rapid initial fixes and switching if a fix becomes stale.
+     */
+    private fun isBetterLocation(candidate: Location, current: Location): Boolean {
+        val timeDelta = candidate.time - current.time
+        val isMuchNewer = timeDelta > 15_000L
+        val isMuchOlder = timeDelta < -15_000L
+        val isNewer = timeDelta > 0L
+
+        if (isMuchNewer) return true
+        if (isMuchOlder) return false
+
+        val candAcc = if (candidate.hasAccuracy()) candidate.accuracy else Float.MAX_VALUE
+        val currAcc = if (current.hasAccuracy()) current.accuracy else Float.MAX_VALUE
+        val accDelta = candAcc - currAcc
+
+        val isMoreAccurate = accDelta < 0f
+        val isSignificantlyLessAccurate = accDelta > 50f
+        val isSameProvider = candidate.provider == current.provider
+        val isCandidateGps = candidate.provider == LocationManager.GPS_PROVIDER
+
+        return when {
+            isMoreAccurate -> true
+            isCandidateGps && isNewer && !isSignificantlyLessAccurate -> true
+            isNewer && !isSignificantlyLessAccurate && isSameProvider -> true
+            isNewer && accDelta <= 20f -> true
+            else -> false
+        }
     }
 }

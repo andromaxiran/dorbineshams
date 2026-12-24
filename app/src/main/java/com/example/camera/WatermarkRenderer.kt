@@ -118,6 +118,8 @@ object WatermarkRenderer {
             }
         } else if (!snapshot.location.permissionGranted) {
             "بدون دسترسی GPS"
+        } else if (!snapshot.location.isProviderEnabled) {
+            "موقعیت گوشی خاموش است"
         } else {
             "در انتظار سیگنال GPS…"
         }
@@ -146,7 +148,7 @@ object WatermarkRenderer {
             bottomMetaParts += "شیب ${GeoFormatter.formatPitch(snapshot.compass.pitchDeg, persianDigits)}"
         }
         if (prefs.showCreator) {
-            bottomMetaParts += "احمد شمسایی"
+            bottomMetaParts += "دوربین شمس"
         }
         val bottomMetaLine = bottomMetaParts.joinToString("  |  ").takeIf { it.isNotEmpty() }
 

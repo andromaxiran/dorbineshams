@@ -96,7 +96,7 @@
     <string name="setting_show_watermark">فعال بودن واترمارک روی خروجی</string>
     <string name="setting_watermark_corner">محل کارت واترمارک</string>
     <string name="setting_show_clock">نمایش ساعت زنده</string>
-    <string name="setting_show_creator">نمایش نام سازنده روی کارت</string>
+    <string name="setting_show_creator">نمایش نام دوربین شمس روی کارت</string>
     <string name="setting_persian_digits">استفاده از ارقام فارسی</string>
     <string name="setting_video_quality">کیفیت فیلم‌برداری</string>
     <string name="corner_bottom_start">پایین‌راست</string>

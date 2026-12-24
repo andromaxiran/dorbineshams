@@ -311,6 +311,8 @@ fun LiveWatermarkCard(
         }
     } else if (!snapshot.location.permissionGranted) {
         "بدون دسترسی GPS"
+    } else if (!snapshot.location.isProviderEnabled) {
+        "موقعیت گوشی خاموش است"
     } else {
         "در انتظار سیگنال GPS…"
     }
@@ -464,7 +466,7 @@ fun LiveWatermarkCard(
                             add("شیب ${GeoFormatter.formatPitch(compass.pitchDeg, persianDigits)}")
                         }
                         if (prefs.showCreator) {
-                            add("احمد شمسایی")
+                            add("دوربین شمس")
                         }
                     }.joinToString("  |  ")
                     Text(

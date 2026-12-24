@@ -808,6 +808,27 @@ fun CameraScreen(
                     shape = RoundedCornerShape(50),
                     color = ObsidianGlass,
                     border = BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clickable {
+                            when {
+                                !snapshot.location.permissionGranted -> {
+                                    permLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                                        ),
+                                    )
+                                }
+                                !snapshot.location.isProviderEnabled -> {
+                                    runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                                    }
+                                }
+                                else -> viewModel.onPermissionsUpdated()
+                            }
+                        }
+                        .testTag("gps_status_pill"),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -816,13 +837,13 @@ fun CameraScreen(
                     ) {
                         val gpsColor = when {
                             snapshot.location.hasFix -> EmeraldReady
-                            snapshot.location.permissionGranted -> SolarAmber
+                            snapshot.location.permissionGranted && snapshot.location.isProviderEnabled -> SolarAmber
                             else -> SlateTextSecondary
                         }
                         Icon(
                             imageVector = when {
                                 snapshot.location.hasFix -> Icons.Rounded.GpsFixed
-                                snapshot.location.permissionGranted -> Icons.Rounded.GpsNotFixed
+                                snapshot.location.permissionGranted && snapshot.location.isProviderEnabled -> Icons.Rounded.GpsNotFixed
                                 else -> Icons.Rounded.GpsOff
                             },
                             contentDescription = null,
@@ -832,8 +853,9 @@ fun CameraScreen(
                         Text(
                             text = when {
                                 snapshot.location.hasFix -> "GPS"
-                                snapshot.location.permissionGranted -> "جست‌وجو…"
-                                else -> "GPS خاموش"
+                                !snapshot.location.permissionGranted -> "مجوز GPS"
+                                !snapshot.location.isProviderEnabled -> "GPS خاموش"
+                                else -> "جست‌وجو…"
                             },
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = gpsColor,
