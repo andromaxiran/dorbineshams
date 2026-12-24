@@ -53,6 +53,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import java.io.File
 import com.example.core.CameraFilter
 import com.example.core.CoordinateFormat
 import com.example.core.GeoFormatter
@@ -331,29 +334,58 @@ fun LiveWatermarkCard(
         }
     }
 
+    val customText = if (prefs.showCustomText) prefs.customWatermarkText.trim() else ""
+    val logoFile = if (prefs.showCustomLogo && prefs.customLogoPath.isNotBlank()) {
+        File(prefs.customLogoPath).takeIf { it.exists() }
+    } else {
+        null
+    }
+
     Surface(
-        modifier = modifier.widthIn(min = 175.dp, max = 265.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = ObsidianGlass,
-        border = BorderStroke(1.dp, HairlineBorder),
+        modifier = modifier.widthIn(min = 190.dp, max = 300.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xD60A0C11),
+        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.45f)),
+        shadowElevation = 6.dp,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // RTL start edge (right): solar amber vertical accent bar
             Box(
                 modifier = Modifier
-                    .width(3.dp)
-                    .height(if (altLine != null) 66.dp else 52.dp)
+                    .width(3.5.dp)
+                    .height(
+                        when {
+                            customText.isNotEmpty() && altLine != null -> 88.dp
+                            customText.isNotEmpty() || altLine != null -> 72.dp
+                            else -> 58.dp
+                        },
+                    )
                     .clip(RoundedCornerShape(2.dp))
                     .background(SolarAmber),
             )
-            Spacer(modifier = Modifier.width(8.dp))
             Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
                 horizontalAlignment = Alignment.Start,
             ) {
+                // Optional custom word / project label
+                if (customText.isNotEmpty()) {
+                    Text(
+                        text = customText,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = SolarAmber,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
                 // Row 1: Mini compass needle + azimuth
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -438,12 +470,26 @@ fun LiveWatermarkCard(
                     Text(
                         text = footer,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            color = SlateTextSecondary.copy(alpha = 0.85f),
+                            color = SlateTextSecondary.copy(alpha = 0.92f),
                             fontSize = 9.5.sp,
                         ),
                         maxLines = 1,
                     )
                 }
+            }
+
+            if (logoFile != null) {
+                AsyncImage(
+                    model = logoFile,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xE6161A22))
+                        .border(1.dp, SolarAmber.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .padding(3.dp),
+                )
             }
         }
     }

@@ -2,9 +2,15 @@ package com.example.viewmodel
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.max
 import com.example.core.CameraFilter
 import com.example.core.CameraMode
 import com.example.core.CameraPreferences
@@ -322,6 +328,71 @@ class ShamsCamViewModel(application: Application) : AndroidViewModel(application
 
     fun setVideoQuality(quality: VideoQualityOption) {
         viewModelScope.launch { prefsRepo.setVideoQuality(quality) }
+    }
+
+    fun setCustomWatermarkText(text: String) {
+        viewModelScope.launch { prefsRepo.setCustomWatermarkText(text) }
+    }
+
+    fun setShowCustomText(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setShowCustomText(enabled) }
+    }
+
+    fun setShowCustomLogo(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setShowCustomLogo(enabled) }
+    }
+
+    fun importCustomLogo(uri: Uri) {
+        viewModelScope.launch {
+            val savedPath = withContext(Dispatchers.IO) {
+                runCatching {
+                    val app = getApplication<Application>()
+                    val raw = app.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    } ?: return@runCatching null
+
+                    val maxDim = max(raw.width, raw.height).toFloat()
+                    val scaled = if (maxDim > 256f) {
+                        val factor = 256f / maxDim
+                        Bitmap.createScaledBitmap(
+                            raw,
+                            (raw.width * factor).toInt().coerceAtLeast(1),
+                            (raw.height * factor).toInt().coerceAtLeast(1),
+                            true,
+                        ).also { if (it !== raw) raw.recycle() }
+                    } else {
+                        raw
+                    }
+
+                    val targetFile = File(app.filesDir, "watermark_logo.png")
+                    FileOutputStream(targetFile).use { out ->
+                        scaled.compress(Bitmap.CompressFormat.PNG, 95, out)
+                    }
+                    scaled.recycle()
+                    targetFile.absolutePath
+                }.getOrNull()
+            }
+            if (savedPath != null) {
+                prefsRepo.setCustomLogoPath(savedPath)
+                prefsRepo.setShowCustomLogo(true)
+                emitMessage("لوگوی اختصاصی روی واترمارک اضافه شد")
+            } else {
+                emitMessage("امکان خواندن تصویر لوگو وجود نداشت")
+            }
+        }
+    }
+
+    fun removeCustomLogo() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val path = preferences.value.customLogoPath
+                if (path.isNotBlank()) {
+                    runCatching { File(path).delete() }
+                }
+            }
+            prefsRepo.setCustomLogoPath("")
+            emitMessage("لوگو از واترمارک حذف شد")
+        }
     }
 
     override fun onCleared() {

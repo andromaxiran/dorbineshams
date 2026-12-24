@@ -157,7 +157,19 @@ class FilterWatermarkEffect(
     private var watermarkEnabled: Boolean = true
 
     @Volatile
-    private var watermarkCorner: WatermarkCorner = WatermarkCorner.BOTTOM_END
+    private var watermarkCorner: WatermarkCorner = WatermarkCorner.BOTTOM_START
+
+    @Volatile
+    private var deviceRotationDegrees: Int = 0
+
+    @Volatile
+    private var videoSensorToDisplayDeg: Int = 0
+
+    @Volatile
+    private var recordingStartDeviceDeg: Int? = null
+
+    @Volatile
+    private var recordingBaseSensorToDisplayDeg: Int? = null
 
     @Volatile
     private var pendingWatermarkBitmap: Bitmap? = null
@@ -185,6 +197,28 @@ class FilterWatermarkEffect(
     fun setWatermarkEnabled(enabled: Boolean, corner: WatermarkCorner) {
         watermarkEnabled = enabled
         watermarkCorner = corner
+    }
+
+    fun setDeviceRotationDegrees(rotationDegrees: Int) {
+        deviceRotationDegrees = ((rotationDegrees % 360) + 360) % 360
+    }
+
+    fun setVideoSensorToDisplayDegrees(rotationDegrees: Int) {
+        videoSensorToDisplayDeg = ((rotationDegrees % 360) + 360) % 360
+    }
+
+    fun onRecordingStarted(deviceRotationDeg: Int, sensorToDisplayDeg: Int) {
+        val normDevice = ((deviceRotationDeg % 360) + 360) % 360
+        val normSensor = ((sensorToDisplayDeg % 360) + 360) % 360
+        deviceRotationDegrees = normDevice
+        videoSensorToDisplayDeg = normSensor
+        recordingStartDeviceDeg = normDevice
+        recordingBaseSensorToDisplayDeg = normSensor
+    }
+
+    fun onRecordingStopped() {
+        recordingStartDeviceDeg = null
+        recordingBaseSensorToDisplayDeg = null
     }
 
     fun updateWatermarkBitmap(bitmap: Bitmap) {
@@ -330,10 +364,11 @@ class FilterWatermarkEffect(
                 GLES20.glDisableVertexAttribArray(aCamPos)
                 GLES20.glDisableVertexAttribArray(aCamTex)
 
-                // Draw Persian watermark card on recorded video frames (PREVIEW already renders live Compose card cleanly)
+                // Draw Persian watermark card upright on recorded video frames respecting rotation & generous margin
                 val isVideoTarget = (output.targets and CameraEffect.VIDEO_CAPTURE) != 0
                 if (isVideoTarget && watermarkEnabled && watermarkTexWidth > 0 && watermarkTexHeight > 0) {
-                    drawWatermarkOverlay(size.width, size.height)
+                    val baseRotCw = computeBufferToDisplayCwDegrees(output)
+                    drawWatermarkOverlay(size.width, size.height, baseRotCw)
                 }
 
                 EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, timestamp)
@@ -348,44 +383,94 @@ class FilterWatermarkEffect(
         }
     }
 
-    private fun drawWatermarkOverlay(surfaceWidth: Int, surfaceHeight: Int) {
-        val targetWidthPx = (surfaceWidth.coerceAtMost(surfaceHeight) * 0.62f).coerceAtLeast(180f)
+    /**
+     * Computes the clockwise rotation (0/90/180/270) required to display the output video buffer
+     * upright, using CameraX's [SurfaceOutput.getSensorToBufferTransform] and CameraInfo's
+     * sensor-to-display rotation angle.
+     */
+    private fun computeBufferToDisplayCwDegrees(output: SurfaceOutput): Int {
+        val sensorToDisplayDeg = recordingBaseSensorToDisplayDeg ?: videoSensorToDisplayDeg
+        val rad = Math.toRadians(-sensorToDisplayDeg.toDouble())
+        // Unit "DOWN" vector in upright display space mapped back into camera sensor space (Y-down)
+        val dx = kotlin.math.cos(rad).toFloat()
+        val dy = kotlin.math.sin(rad).toFloat()
+        // rotateCW(-theta) applied to (0, 1) -> (sin(theta), cos(theta)) = (-dy, dx)
+        val vec = floatArrayOf(-dy, dx)
+        output.sensorToBufferTransform.mapVectors(vec)
+        val angleDeg = Math.toDegrees(kotlin.math.atan2(vec[1].toDouble(), vec[0].toDouble())) - 90.0
+        val snapped = (Math.round(-angleDeg / 90.0).toInt() * 90)
+        return ((snapped % 360) + 360) % 360
+    }
+
+    private fun drawWatermarkOverlay(
+        surfaceWidth: Int,
+        surfaceHeight: Int,
+        baseOutputRotationCw: Int,
+    ) {
+        // Combine VideoCapture's locked output rotation with any rotation that happened mid-recording
+        val baseRotCw = ((baseOutputRotationCw % 360) + 360) % 360
+        val startDeg = recordingStartDeviceDeg
+        val extraDelta = if (startDeg != null) {
+            ((deviceRotationDegrees - startDeg) + 360) % 360
+        } else {
+            0
+        }
+        val rotCw = (baseRotCw + extraDelta) % 360
+        val isSwapped = rotCw == 90 || rotCw == 270
+        val displayW = if (isSwapped) surfaceHeight.toFloat() else surfaceWidth.toFloat()
+        val displayH = if (isSwapped) surfaceWidth.toFloat() else surfaceHeight.toFloat()
+        val shortEdge = displayW.coerceAtMost(displayH)
+
+        // Size relative to short edge with generous margin from frame borders for readability
+        val maxCardWidth = if (displayW > displayH) displayW * 0.44f else shortEdge * 0.66f
+        val targetWidthPx = maxCardWidth.coerceAtLeast(180f)
         val aspect = watermarkTexHeight.toFloat() / watermarkTexWidth.toFloat()
         val targetHeightPx = targetWidthPx * aspect
-        val marginPx = surfaceWidth.coerceAtMost(surfaceHeight) * 0.035f
+        val marginPx = (shortEdge * 0.06f).coerceAtLeast(28f)
 
-        // Convert pixel rect into NDC (-1..1). In RTL, END = left, START = right.
-        val leftPx: Float
-        val bottomPx: Float
+        // Compute upright display-space rect (origin bottom-left, x right, y up)
+        // RTL mapping: START = right side, END = left side
+        val dLeft: Float
+        val dBottom: Float
         when (watermarkCorner) {
-            WatermarkCorner.BOTTOM_END -> {
-                leftPx = marginPx
-                bottomPx = marginPx
-            }
             WatermarkCorner.BOTTOM_START -> {
-                leftPx = surfaceWidth - targetWidthPx - marginPx
-                bottomPx = marginPx
+                dLeft = displayW - targetWidthPx - marginPx
+                dBottom = marginPx
             }
-            WatermarkCorner.TOP_END -> {
-                leftPx = marginPx
-                bottomPx = surfaceHeight - targetHeightPx - marginPx
+            WatermarkCorner.BOTTOM_END -> {
+                dLeft = marginPx
+                dBottom = marginPx
             }
             WatermarkCorner.TOP_START -> {
-                leftPx = surfaceWidth - targetWidthPx - marginPx
-                bottomPx = surfaceHeight - targetHeightPx - marginPx
+                dLeft = displayW - targetWidthPx - marginPx
+                dBottom = displayH - targetHeightPx - marginPx
+            }
+            WatermarkCorner.TOP_END -> {
+                dLeft = marginPx
+                dBottom = displayH - targetHeightPx - marginPx
             }
         }
+        val dRight = dLeft + targetWidthPx
+        val dTop = dBottom + targetHeightPx
 
-        val x0 = (leftPx / surfaceWidth) * 2f - 1f
-        val x1 = ((leftPx + targetWidthPx) / surfaceWidth) * 2f - 1f
-        val y0 = (bottomPx / surfaceHeight) * 2f - 1f
-        val y1 = ((bottomPx + targetHeightPx) / surfaceHeight) * 2f - 1f
+        // Normalize into upright display coordinates [0..1]
+        val uL = dLeft / displayW
+        val uR = dRight / displayW
+        val vB = dBottom / displayH
+        val vT = dTop / displayH
+
+        // Map upright display corners (BL, BR, TL, TR) back into raw buffer NDC space
+        // so the card always appears upright and unstretched when played back.
+        val pBL = displayToBufferNdc(uL, vB, rotCw)
+        val pBR = displayToBufferNdc(uR, vB, rotCw)
+        val pTL = displayToBufferNdc(uL, vT, rotCw)
+        val pTR = displayToBufferNdc(uR, vT, rotCw)
 
         val quad = floatArrayOf(
-            x0, y0,
-            x1, y0,
-            x0, y1,
-            x1, y1,
+            pBL.first, pBL.second,
+            pBR.first, pBR.second,
+            pTL.first, pTL.second,
+            pTR.first, pTR.second,
         )
         overlayQuadBuf.position(0)
         overlayQuadBuf.put(quad)
@@ -411,6 +496,20 @@ class FilterWatermarkEffect(
         GLES20.glDisableVertexAttribArray(aOvPos)
         GLES20.glDisableVertexAttribArray(aOvTex)
         GLES20.glDisable(GLES20.GL_BLEND)
+    }
+
+    /**
+     * Converts normalized upright display coordinates (du: left->right, dv: bottom->top)
+     * into raw OpenGL buffer NDC [-1..1] accounting for clockwise MP4 playback rotation.
+     */
+    private fun displayToBufferNdc(du: Float, dv: Float, rotationCwDeg: Int): Pair<Float, Float> {
+        val (bu, bv) = when (rotationCwDeg) {
+            90 -> (1f - dv) to du
+            180 -> (1f - du) to (1f - dv)
+            270 -> dv to (1f - du)
+            else -> du to dv
+        }
+        return (bu * 2f - 1f) to (bv * 2f - 1f)
     }
 
     private fun uploadOverlayTexture(bitmap: Bitmap) {

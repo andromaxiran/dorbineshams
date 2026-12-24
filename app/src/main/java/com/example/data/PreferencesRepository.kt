@@ -34,6 +34,10 @@ class PreferencesRepository(private val context: Context) {
         val SHOW_GRID = booleanPreferencesKey("show_grid")
         val VIDEO_QUALITY = stringPreferencesKey("video_quality")
         val SELECTED_FILTER = stringPreferencesKey("selected_filter")
+        val CUSTOM_WATERMARK_TEXT = stringPreferencesKey("custom_watermark_text")
+        val SHOW_CUSTOM_TEXT = booleanPreferencesKey("show_custom_text")
+        val CUSTOM_LOGO_PATH = stringPreferencesKey("custom_logo_path")
+        val SHOW_CUSTOM_LOGO = booleanPreferencesKey("show_custom_logo")
     }
 
     val preferences: Flow<CameraPreferences> = context.shamsDataStore.data.map { prefs ->
@@ -41,7 +45,7 @@ class PreferencesRepository(private val context: Context) {
             showWatermark = prefs[Keys.SHOW_WATERMARK] ?: true,
             watermarkCorner = runCatching {
                 WatermarkCorner.valueOf(prefs[Keys.WATERMARK_CORNER] ?: "")
-            }.getOrDefault(WatermarkCorner.BOTTOM_END),
+            }.getOrDefault(WatermarkCorner.BOTTOM_START),
             showClock = prefs[Keys.SHOW_CLOCK] ?: true,
             showCreator = prefs[Keys.SHOW_CREATOR] ?: true,
             showAltitude = prefs[Keys.SHOW_ALTITUDE] ?: true,
@@ -59,6 +63,10 @@ class PreferencesRepository(private val context: Context) {
                 VideoQualityOption.valueOf(prefs[Keys.VIDEO_QUALITY] ?: "")
             }.getOrDefault(VideoQualityOption.FHD_1080),
             selectedFilter = CameraFilter.fromId(prefs[Keys.SELECTED_FILTER]),
+            customWatermarkText = prefs[Keys.CUSTOM_WATERMARK_TEXT] ?: "",
+            showCustomText = prefs[Keys.SHOW_CUSTOM_TEXT] ?: true,
+            customLogoPath = prefs[Keys.CUSTOM_LOGO_PATH] ?: "",
+            showCustomLogo = prefs[Keys.SHOW_CUSTOM_LOGO] ?: true,
         )
     }
 
@@ -112,5 +120,21 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setSelectedFilter(filter: CameraFilter) {
         context.shamsDataStore.edit { it[Keys.SELECTED_FILTER] = filter.id }
+    }
+
+    suspend fun setCustomWatermarkText(text: String) {
+        context.shamsDataStore.edit { it[Keys.CUSTOM_WATERMARK_TEXT] = text.take(48) }
+    }
+
+    suspend fun setShowCustomText(value: Boolean) {
+        context.shamsDataStore.edit { it[Keys.SHOW_CUSTOM_TEXT] = value }
+    }
+
+    suspend fun setCustomLogoPath(path: String) {
+        context.shamsDataStore.edit { it[Keys.CUSTOM_LOGO_PATH] = path }
+    }
+
+    suspend fun setShowCustomLogo(value: Boolean) {
+        context.shamsDataStore.edit { it[Keys.SHOW_CUSTOM_LOGO] = value }
     }
 }

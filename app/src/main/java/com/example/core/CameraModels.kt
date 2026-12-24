@@ -185,7 +185,7 @@ data class LocationReading(
 
 data class CameraPreferences(
     val showWatermark: Boolean = true,
-    val watermarkCorner: WatermarkCorner = WatermarkCorner.BOTTOM_END,
+    val watermarkCorner: WatermarkCorner = WatermarkCorner.BOTTOM_START,
     val showClock: Boolean = true,
     val showCreator: Boolean = true,
     val showAltitude: Boolean = true,
@@ -197,6 +197,10 @@ data class CameraPreferences(
     val showGrid: Boolean = false,
     val videoQuality: VideoQualityOption = VideoQualityOption.FHD_1080,
     val selectedFilter: CameraFilter = CameraFilter.NATURAL,
+    val customWatermarkText: String = "",
+    val showCustomText: Boolean = true,
+    val customLogoPath: String = "",
+    val showCustomLogo: Boolean = true,
 )
 
 data class WatermarkSnapshot(

@@ -10,6 +10,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.MotionEvent
+import android.view.OrientationEventListener
 import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.ViewGroup
@@ -37,8 +38,10 @@ import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,10 +51,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -106,6 +111,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -151,6 +157,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @Composable
 fun CameraScreen(
@@ -247,6 +257,8 @@ fun CameraScreen(
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var showFocusRing by remember { mutableStateOf(false) }
     var showShutterFlash by remember { mutableStateOf(false) }
+    var deviceRotationDeg by remember { mutableStateOf(0) }
+    var hasDetectedOrientation by remember { mutableStateOf(false) }
 
     // Real-time GLSL filter + Persian watermark processor
     val glEffect = remember {
@@ -254,6 +266,40 @@ fun CameraScreen(
             scope.launch(Dispatchers.Main) {
                 useGlEffect = false
             }
+        }
+    }
+
+    // Track real phone rotation even when Auto-Rotate is turned off
+    DisposableEffect(context, isRecording) {
+        val listener = object : OrientationEventListener(context) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                val snapped = when (orientation) {
+                    in 45..134 -> 90
+                    in 135..224 -> 180
+                    in 225..314 -> 270
+                    else -> 0
+                }
+                if (!hasDetectedOrientation || snapped != deviceRotationDeg) {
+                    hasDetectedOrientation = true
+                    deviceRotationDeg = snapped
+                    val surfaceRotation = deviceRotationToSurfaceRotation(snapped)
+                    imageCaptureRef?.targetRotation = surfaceRotation
+                    if (!isRecording) {
+                        videoCaptureRef?.targetRotation = surfaceRotation
+                        cameraRef?.cameraInfo?.getSensorRotationDegrees(surfaceRotation)?.let {
+                            glEffect.setVideoSensorToDisplayDegrees(it)
+                        }
+                    }
+                    glEffect.setDeviceRotationDegrees(snapped)
+                }
+            }
+        }
+        if (listener.canDetectOrientation()) {
+            listener.enable()
+        }
+        onDispose {
+            listener.disable()
         }
     }
 
@@ -314,15 +360,20 @@ fun CameraScreen(
                     return@addListener
                 }
 
-                val rotation = view.display?.rotation ?: Surface.ROTATION_0
+                val displayRotation = view.display?.rotation ?: Surface.ROTATION_0
+                val captureRotation = if (hasDetectedOrientation) {
+                    deviceRotationToSurfaceRotation(deviceRotationDeg)
+                } else {
+                    displayRotation
+                }
                 val preview = Preview.Builder()
-                    .setTargetRotation(rotation)
+                    .setTargetRotation(displayRotation)
                     .build()
                     .also { it.surfaceProvider = pv.surfaceProvider }
 
                 val imageCapture = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                    .setTargetRotation(rotation)
+                    .setTargetRotation(captureRotation)
                     .setFlashMode(flashMode.cameraXMode)
                     .build()
 
@@ -349,7 +400,7 @@ fun CameraScreen(
                             )
                             .build()
                         videoCapture = VideoCapture.withOutput(recorder)
-                            .apply { targetRotation = rotation }
+                            .apply { targetRotation = captureRotation }
                     } else {
                         viewModel.emitMessage("این دوربین از پروفایل ضبط ویدیو پشتیبانی نمی‌کند")
                     }
@@ -382,6 +433,9 @@ fun CameraScreen(
                 cameraRef = camera
                 imageCaptureRef = imageCapture
                 videoCaptureRef = videoCapture
+                glEffect.setVideoSensorToDisplayDegrees(
+                    camera.cameraInfo.getSensorRotationDegrees(captureRotation),
+                )
             }.onFailure {
                 if (useGlEffect) {
                     useGlEffect = false
@@ -454,6 +508,7 @@ fun CameraScreen(
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             currentRec.stop()
             activeRecording = null
+            glEffect.onRecordingStopped()
             return
         }
 
@@ -463,6 +518,21 @@ fun CameraScreen(
             return
         }
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+
+        val startDeg = if (hasDetectedOrientation) {
+            deviceRotationDeg
+        } else {
+            when (view.display?.rotation ?: Surface.ROTATION_0) {
+                Surface.ROTATION_90 -> 270
+                Surface.ROTATION_180 -> 180
+                Surface.ROTATION_270 -> 90
+                else -> 0
+            }
+        }
+        val startSurfaceRot = deviceRotationToSurfaceRotation(startDeg)
+        vc.targetRotation = startSurfaceRot
+        val startSensorToDisplayDeg = cameraRef?.cameraInfo?.getSensorRotationDegrees(startSurfaceRot) ?: 0
+        glEffect.onRecordingStarted(startDeg, startSensorToDisplayDeg)
 
         val outputOptions = MediaStoreOutputOptions.Builder(
             context.contentResolver,
@@ -507,6 +577,7 @@ fun CameraScreen(
                 }
                 is VideoRecordEvent.Finalize -> {
                     activeRecording = null
+                    glEffect.onRecordingStopped()
                     viewModel.setRecordingState(recording = false, paused = false, durationMs = 0L)
                     if (!event.hasError()) {
                         viewModel.refreshGallery()
@@ -591,34 +662,88 @@ fun CameraScreen(
         // Animated tap-to-focus ring
         FocusRing(position = focusPoint, visible = showFocusRing)
 
-        // Corner watermark card preview (matches baked Bitmap rendered for photo/video)
+        // Corner watermark card preview adapting to portrait/landscape and generous screen edge margins
         if (prefs.showWatermark) {
-            val watermarkAlign = when (prefs.watermarkCorner) {
-                WatermarkCorner.BOTTOM_END -> Alignment.BottomEnd
-                WatermarkCorner.BOTTOM_START -> Alignment.BottomStart
-                WatermarkCorner.TOP_END -> Alignment.TopEnd
-                WatermarkCorner.TOP_START -> Alignment.TopStart
+            val displayRotCw = when (view.display?.rotation ?: Surface.ROTATION_0) {
+                Surface.ROTATION_90 -> 270
+                Surface.ROTATION_180 -> 180
+                Surface.ROTATION_270 -> 90
+                else -> 0
             }
-            val topPad = if (prefs.watermarkCorner == WatermarkCorner.TOP_END || prefs.watermarkCorner == WatermarkCorner.TOP_START) {
-                if (prefs.showCompassHud) 142.dp else 74.dp
-            } else {
-                0.dp
+            val unappliedRot = ((deviceRotationDeg - displayRotCw) + 360) % 360
+            val targetUiRotation = when (unappliedRot) {
+                90 -> -90f
+                180 -> 180f
+                270 -> 90f
+                else -> 0f
             }
-            val bottomPad = if (prefs.watermarkCorner == WatermarkCorner.BOTTOM_END || prefs.watermarkCorner == WatermarkCorner.BOTTOM_START) {
-                206.dp
-            } else {
-                0.dp
-            }
+            val animatedRotation by animateFloatAsState(
+                targetValue = targetUiRotation,
+                animationSpec = spring(stiffness = 280f),
+                label = "watermark_rotation",
+            )
 
-            Box(
+            // Remap chosen upright corner to screen corner when Auto-Rotate is off
+            val effectiveCorner = remapCornerForRotation(prefs.watermarkCorner, unappliedRot)
+
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(start = 14.dp, end = 14.dp, top = topPad, bottom = bottomPad),
-                contentAlignment = watermarkAlign,
+                    .navigationBarsPadding(),
             ) {
-                LiveWatermarkCard(snapshot = snapshot)
+                val isLandscape = maxWidth > maxHeight
+                val sidePad = if (isLandscape) 26.dp else 20.dp
+                val isTop = effectiveCorner == WatermarkCorner.TOP_START || effectiveCorner == WatermarkCorner.TOP_END
+                val topPad = if (isTop) {
+                    if (isLandscape) {
+                        if (prefs.showCompassHud) 108.dp else 68.dp
+                    } else {
+                        if (prefs.showCompassHud) 146.dp else 80.dp
+                    }
+                } else {
+                    20.dp
+                }
+                val bottomPad = if (!isTop) {
+                    if (isLandscape) 140.dp else 218.dp
+                } else {
+                    20.dp
+                }
+
+                val watermarkAlign = when (effectiveCorner) {
+                    WatermarkCorner.BOTTOM_START -> Alignment.BottomStart
+                    WatermarkCorner.BOTTOM_END -> Alignment.BottomEnd
+                    WatermarkCorner.TOP_START -> Alignment.TopStart
+                    WatermarkCorner.TOP_END -> Alignment.TopEnd
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = sidePad, end = sidePad, top = topPad, bottom = bottomPad),
+                    contentAlignment = watermarkAlign,
+                ) {
+                    LiveWatermarkCard(
+                        snapshot = snapshot,
+                        modifier = Modifier
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints)
+                                val rad = Math.toRadians(animatedRotation.toDouble())
+                                val c = abs(cos(rad)).toFloat()
+                                val s = abs(sin(rad)).toFloat()
+                                val outW = (placeable.width * c + placeable.height * s).roundToInt()
+                                val outH = (placeable.width * s + placeable.height * c).roundToInt()
+                                layout(outW, outH) {
+                                    placeable.placeWithLayer(
+                                        x = (outW - placeable.width) / 2,
+                                        y = (outH - placeable.height) / 2,
+                                    ) {
+                                        rotationZ = animatedRotation
+                                    }
+                                }
+                            },
+                    )
+                }
             }
         }
 
@@ -1164,6 +1289,42 @@ private fun PermissionInfoRow(
             Text(text = desc, style = MaterialTheme.typography.bodySmall.copy(color = SlateTextSecondary))
         }
     }
+}
+
+private fun deviceRotationToSurfaceRotation(deviceDeg: Int): Int = when (((deviceDeg % 360) + 360) % 360) {
+    90 -> Surface.ROTATION_270
+    180 -> Surface.ROTATION_180
+    270 -> Surface.ROTATION_90
+    else -> Surface.ROTATION_0
+}
+
+/**
+ * Maps a user-chosen upright RTL watermark corner (START=right, END=left) to the corresponding
+ * screen corner when the device is physically rotated by [unappliedRotDeg] CW relative to the UI.
+ */
+private fun remapCornerForRotation(
+    corner: WatermarkCorner,
+    unappliedRotDeg: Int,
+): WatermarkCorner = when (((unappliedRotDeg % 360) + 360) % 360) {
+    90 -> when (corner) {
+        WatermarkCorner.BOTTOM_START -> WatermarkCorner.TOP_START
+        WatermarkCorner.BOTTOM_END -> WatermarkCorner.BOTTOM_START
+        WatermarkCorner.TOP_START -> WatermarkCorner.TOP_END
+        WatermarkCorner.TOP_END -> WatermarkCorner.BOTTOM_END
+    }
+    180 -> when (corner) {
+        WatermarkCorner.BOTTOM_START -> WatermarkCorner.TOP_END
+        WatermarkCorner.BOTTOM_END -> WatermarkCorner.TOP_START
+        WatermarkCorner.TOP_START -> WatermarkCorner.BOTTOM_END
+        WatermarkCorner.TOP_END -> WatermarkCorner.BOTTOM_START
+    }
+    270 -> when (corner) {
+        WatermarkCorner.BOTTOM_START -> WatermarkCorner.BOTTOM_END
+        WatermarkCorner.BOTTOM_END -> WatermarkCorner.TOP_END
+        WatermarkCorner.TOP_START -> WatermarkCorner.BOTTOM_START
+        WatermarkCorner.TOP_END -> WatermarkCorner.TOP_START
+    }
+    else -> corner
 }
 
 private fun orientBitmap(source: Bitmap, rotationDegrees: Int, mirrorHorizontal: Boolean): Bitmap {

@@ -1,8 +1,12 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,21 +24,28 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -42,6 +53,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import java.io.File
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -70,6 +84,14 @@ fun SettingsBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val logoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importCustomLogo(uri)
+        }
+    }
+    val logoFile = preferences.customLogoPath.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -240,6 +262,132 @@ fun SettingsBottomSheet(
                                 modifier = Modifier.weight(1f),
                             )
                         }
+                    }
+
+                    HorizontalDivider(color = HairlineBorder)
+
+                    // Custom word / project title on watermark
+                    Text(
+                        text = stringResource(R.string.setting_custom_text_label),
+                        style = MaterialTheme.typography.labelLarge.copy(color = SlateTextPrimary),
+                    )
+                    OutlinedTextField(
+                        value = preferences.customWatermarkText,
+                        onValueChange = viewModel::setCustomWatermarkText,
+                        singleLine = true,
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.setting_custom_text_hint),
+                                style = MaterialTheme.typography.bodySmall.copy(color = SlateTextSecondary.copy(alpha = 0.7f)),
+                            )
+                        },
+                        trailingIcon = if (preferences.customWatermarkText.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { viewModel.setCustomWatermarkText("") }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.cancel),
+                                        tint = SlateTextSecondary,
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SolarAmber,
+                            unfocusedBorderColor = HairlineBorder,
+                            focusedTextColor = SlateTextPrimary,
+                            unfocusedTextColor = SlateTextPrimary,
+                            cursorColor = SolarAmber,
+                            focusedContainerColor = ObsidianBackground,
+                            unfocusedContainerColor = ObsidianBackground,
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_watermark_text_input"),
+                    )
+                    if (preferences.customWatermarkText.isNotBlank()) {
+                        SwitchSettingRow(
+                            label = stringResource(R.string.setting_show_custom_text),
+                            checked = preferences.showCustomText,
+                            onCheckedChange = viewModel::setShowCustomText,
+                            testTag = "toggle_custom_text",
+                        )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder)
+
+                    // Custom logo via zero-permission Android Photo Picker
+                    Text(
+                        text = stringResource(R.string.setting_custom_logo),
+                        style = MaterialTheme.typography.labelLarge.copy(color = SlateTextPrimary),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (logoFile != null) {
+                            AsyncImage(
+                                model = logoFile,
+                                contentDescription = stringResource(R.string.setting_custom_logo),
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ObsidianBackground)
+                                    .border(1.dp, SolarAmber.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                                    .padding(4.dp),
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                logoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            },
+                            border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = SolarAmber),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pick_custom_logo_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AddPhotoAlternate,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(
+                                    if (logoFile != null) R.string.setting_change_logo else R.string.setting_pick_logo,
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                        if (logoFile != null) {
+                            TextButton(
+                                onClick = viewModel::removeCustomLogo,
+                                modifier = Modifier.testTag("remove_custom_logo_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = stringResource(R.string.setting_remove_logo),
+                                    tint = com.example.ui.theme.SignalRed,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (logoFile != null) {
+                        SwitchSettingRow(
+                            label = stringResource(R.string.setting_show_custom_logo),
+                            checked = preferences.showCustomLogo,
+                            onCheckedChange = viewModel::setShowCustomLogo,
+                            testTag = "toggle_custom_logo",
+                        )
                     }
 
                     HorizontalDivider(color = HairlineBorder)

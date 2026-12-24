@@ -99,10 +99,18 @@
     <string name="setting_show_creator">نمایش نام سازنده روی کارت</string>
     <string name="setting_persian_digits">استفاده از ارقام فارسی</string>
     <string name="setting_video_quality">کیفیت فیلم‌برداری</string>
-    <string name="corner_bottom_end">پایین‌راست</string>
-    <string name="corner_bottom_start">پایین‌چپ</string>
-    <string name="corner_top_end">بالاراست</string>
-    <string name="corner_top_start">بالاچپ</string>
+    <string name="corner_bottom_start">پایین‌راست</string>
+    <string name="corner_bottom_end">پایین‌چپ</string>
+    <string name="corner_top_start">بالاراست</string>
+    <string name="corner_top_end">بالاچپ</string>
+    <string name="setting_custom_text_label">کلمه یا نام پروژه روی واترمارک</string>
+    <string name="setting_custom_text_hint">مثلاً: تیم زمین‌شناسی زاگرس یا ایستگاه ۱۲</string>
+    <string name="setting_show_custom_text">نمایش کلمه اختصاصی</string>
+    <string name="setting_custom_logo">لوگوی اختصاصی روی واترمارک</string>
+    <string name="setting_pick_logo">انتخاب لوگو</string>
+    <string name="setting_change_logo">تغییر لوگو</string>
+    <string name="setting_remove_logo">حذف لوگو</string>
+    <string name="setting_show_custom_logo">نمایش لوگو روی کارت</string>
     <string name="about_description">ابزار عکسبرداری و فیلم‌برداری میدانی برای زمین‌شناسان و پژوهشگران علوم زمین، مجهز به فیلترهای رنگی زنده، تقویم شمسی، مختصات و ارتفاع GPS، قطب‌نمای دقیق و ثبت جهت دوربین در EXIF.</string>
 
     <!-- Metadata sheet -->
