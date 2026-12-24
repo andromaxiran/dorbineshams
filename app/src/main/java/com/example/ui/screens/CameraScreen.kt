@@ -16,7 +16,9 @@ import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.DynamicRange
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -294,8 +296,9 @@ fun CameraScreen(
         }
     }
 
-    // Bind CameraX whenever lens facing, quality, or GL fallback flag changes
-    LaunchedEffect(previewViewRef, isFrontCamera, prefs.videoQuality, useGlEffect) {
+    // Bind CameraX whenever lens facing, mode, quality, or GL fallback flag changes.
+    // VideoCapture is only bound in VIDEO mode and when the camera reports supported SDR EncoderProfiles.
+    LaunchedEffect(previewViewRef, isFrontCamera, cameraMode, prefs.videoQuality, useGlEffect) {
         val pv = previewViewRef ?: return@LaunchedEffect
         val providerFuture = ProcessCameraProvider.getInstance(context)
         providerFuture.addListener({
@@ -323,26 +326,52 @@ fun CameraScreen(
                     .setFlashMode(flashMode.cameraXMode)
                     .build()
 
-                val recorder = Recorder.Builder()
-                    .setQualitySelector(
-                        QualitySelector.from(
-                            prefs.videoQuality.cameraQuality,
-                            FallbackStrategy.lowerQualityOrHigherThan(prefs.videoQuality.cameraQuality),
-                        ),
-                    )
-                    .build()
-                val videoCapture = VideoCapture.withOutput(recorder)
-                    .apply { targetRotation = rotation }
+                var videoCapture: VideoCapture<Recorder>? = null
+                if (cameraMode == CameraMode.VIDEO) {
+                    val supportedQualities = runCatching {
+                        val info = cameraProvider.getCameraInfo(selector)
+                        Recorder.getVideoCapabilities(info).getSupportedQualities(DynamicRange.SDR)
+                    }.getOrDefault(emptyList())
+
+                    if (supportedQualities.isNotEmpty()) {
+                        val preferredQuality = prefs.videoQuality.cameraQuality
+                        val chosenQuality = if (preferredQuality in supportedQualities) {
+                            preferredQuality
+                        } else {
+                            supportedQualities.first()
+                        }
+                        val recorder = Recorder.Builder()
+                            .setQualitySelector(
+                                QualitySelector.fromOrderedList(
+                                    listOf(chosenQuality) + supportedQualities.filter { it != chosenQuality },
+                                    FallbackStrategy.lowerQualityOrHigherThan(chosenQuality),
+                                ),
+                            )
+                            .build()
+                        videoCapture = VideoCapture.withOutput(recorder)
+                            .apply { targetRotation = rotation }
+                    } else {
+                        viewModel.emitMessage("این دوربین از پروفایل ضبط ویدیو پشتیبانی نمی‌کند")
+                    }
+                }
 
                 cameraProvider.unbindAll()
 
                 val groupBuilder = UseCaseGroup.Builder()
                     .addUseCase(preview)
-                    .addUseCase(imageCapture)
-                    .addUseCase(videoCapture)
+                if (videoCapture != null) {
+                    groupBuilder.addUseCase(videoCapture)
+                } else {
+                    groupBuilder.addUseCase(imageCapture)
+                }
 
                 if (useGlEffect) {
-                    groupBuilder.addEffect(glEffect.createCameraEffect())
+                    val targets = if (videoCapture != null) {
+                        CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE
+                    } else {
+                        CameraEffect.PREVIEW
+                    }
+                    groupBuilder.addEffect(glEffect.createCameraEffect(targets))
                 }
 
                 val camera = cameraProvider.bindToLifecycle(
@@ -428,7 +457,11 @@ fun CameraScreen(
             return
         }
 
-        val vc = videoCaptureRef ?: return
+        val vc = videoCaptureRef
+        if (vc == null) {
+            viewModel.emitMessage("این دوربین از پروفایل ضبط ویدیو پشتیبانی نمی‌کند")
+            return
+        }
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
 
         val outputOptions = MediaStoreOutputOptions.Builder(
@@ -500,7 +533,7 @@ fun CameraScreen(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
                     scaleType = PreviewView.ScaleType.FILL_CENTER
-                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                    implementationMode = PreviewView.ImplementationMode.PERFORMANCE
 
                     val scaleDetector = ScaleGestureDetector(
                         ctx,

@@ -166,9 +166,9 @@ class FilterWatermarkEffect(
     private var isInitialized = false
     private var isReleased = false
 
-    fun createCameraEffect(): CameraEffect {
+    fun createCameraEffect(targets: Int = CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE): CameraEffect {
         return object : CameraEffect(
-            CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE,
+            targets,
             glExecutor,
             this,
             { throwable ->
@@ -206,6 +206,15 @@ class FilterWatermarkEffect(
         }
         try {
             ensureGlInitialized()
+            inputSurfaceTexture?.let { old ->
+                old.setOnFrameAvailableListener(null)
+                old.release()
+                inputSurfaceTexture = null
+            }
+            inputSurface?.let { old ->
+                old.release()
+                inputSurface = null
+            }
             val resolution: Size = request.resolution
             val st = SurfaceTexture(cameraTexId).apply {
                 setDefaultBufferSize(resolution.width, resolution.height)
@@ -242,6 +251,10 @@ class FilterWatermarkEffect(
                         EGL14.eglDestroySurface(eglDisplay, eglSurf)
                     }
                 }
+            }
+            if (!surface.isValid) {
+                surfaceOutput.close()
+                return
             }
             val surfaceAttribs = intArrayOf(EGL14.EGL_NONE)
             val eglSurf = EGL14.eglCreateWindowSurface(eglDisplay, eglConfig, surface, surfaceAttribs, 0)
@@ -423,7 +436,7 @@ class FilterWatermarkEffect(
             throw IllegalStateException("Unable to initialize EGL14")
         }
 
-        val configAttribs = intArrayOf(
+        val recordableAttribs = intArrayOf(
             EGL14.EGL_RED_SIZE, 8,
             EGL14.EGL_GREEN_SIZE, 8,
             EGL14.EGL_BLUE_SIZE, 8,
@@ -432,10 +445,40 @@ class FilterWatermarkEffect(
             EGL_RECORDABLE_ANDROID, 1,
             EGL14.EGL_NONE,
         )
+        val standardAttribs = intArrayOf(
+            EGL14.EGL_RED_SIZE, 8,
+            EGL14.EGL_GREEN_SIZE, 8,
+            EGL14.EGL_BLUE_SIZE, 8,
+            EGL14.EGL_ALPHA_SIZE, 8,
+            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+            EGL14.EGL_NONE,
+        )
         val configs = arrayOfNulls<EGLConfig>(1)
         val numConfigs = IntArray(1)
-        if (!EGL14.eglChooseConfig(eglDisplay, configAttribs, 0, configs, 0, 1, numConfigs, 0) || numConfigs[0] == null) {
-            throw IllegalStateException("Unable to find RGB8888 recordable EGL config")
+        val choseRecordable = EGL14.eglChooseConfig(
+            eglDisplay,
+            recordableAttribs,
+            0,
+            configs,
+            0,
+            1,
+            numConfigs,
+            0,
+        ) && numConfigs[0] != null
+        if (!choseRecordable) {
+            val choseStandard = EGL14.eglChooseConfig(
+                eglDisplay,
+                standardAttribs,
+                0,
+                configs,
+                0,
+                1,
+                numConfigs,
+                0,
+            ) && numConfigs[0] != null
+            if (!choseStandard) {
+                throw IllegalStateException("Unable to find RGB8888 EGL config")
+            }
         }
         eglConfig = configs[0]
 
