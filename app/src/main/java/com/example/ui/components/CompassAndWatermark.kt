@@ -10,9 +10,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -294,27 +296,35 @@ fun LiveWatermarkCard(
     } else {
         0f
     }
-    val dirText = if (compass.isAvailable && compass.hasReading) {
-        val cardinal = GeoFormatter.cardinalNameFa(activeAz)
-        val refLabel = if (prefs.northReference == NorthReference.TRUE && hasDecl) "حقیقی" else "مغناطیسی"
-        formatNumber("${activeAz.roundToInt() % 360}° $cardinal · $refLabel", persianDigits)
-    } else if (!compass.isAvailable) {
-        "قطب‌نما در دسترس نیست"
+    val dirText = if (prefs.showDirection) {
+        if (compass.isAvailable && compass.hasReading) {
+            val cardinal = GeoFormatter.cardinalNameFa(activeAz)
+            val refLabel = if (prefs.northReference == NorthReference.TRUE && hasDecl) "حقیقی" else "مغناطیسی"
+            formatNumber("${activeAz.roundToInt() % 360}° $cardinal · $refLabel", persianDigits)
+        } else if (!compass.isAvailable) {
+            "قطب‌نما در دسترس نیست"
+        } else {
+            "در حال خواندن جهت…"
+        }
     } else {
-        "در حال خواندن جهت…"
+        null
     }
 
-    val coordsText = if (snapshot.location.hasFix && snapshot.location.latitude != null && snapshot.location.longitude != null) {
-        when (prefs.coordinateFormat) {
-            CoordinateFormat.DD -> GeoFormatter.formatDD(snapshot.location.latitude, snapshot.location.longitude, persianDigits)
-            CoordinateFormat.DMS -> GeoFormatter.formatDMS(snapshot.location.latitude, snapshot.location.longitude, persianDigits)
+    val coordsText = if (prefs.showCoordinates) {
+        if (snapshot.location.hasFix && snapshot.location.latitude != null && snapshot.location.longitude != null) {
+            when (prefs.coordinateFormat) {
+                CoordinateFormat.DD -> GeoFormatter.formatDD(snapshot.location.latitude, snapshot.location.longitude, persianDigits)
+                CoordinateFormat.DMS -> GeoFormatter.formatDMS(snapshot.location.latitude, snapshot.location.longitude, persianDigits)
+            }
+        } else if (!snapshot.location.permissionGranted) {
+            "بدون دسترسی GPS"
+        } else if (!snapshot.location.isProviderEnabled) {
+            "موقعیت گوشی خاموش است"
+        } else {
+            "در انتظار سیگنال GPS…"
         }
-    } else if (!snapshot.location.permissionGranted) {
-        "بدون دسترسی GPS"
-    } else if (!snapshot.location.isProviderEnabled) {
-        "موقعیت گوشی خاموش است"
     } else {
-        "در انتظار سیگنال GPS…"
+        null
     }
 
     val altParts = mutableListOf<String>()
@@ -323,18 +333,28 @@ fun LiveWatermarkCard(
             altParts += "ارتفاع $it"
         }
     }
-    if (snapshot.location.hasFix && snapshot.location.accuracyMeters != null) {
+    if (prefs.showAccuracy && snapshot.location.hasFix && snapshot.location.accuracyMeters != null) {
         altParts += formatNumber("±${snapshot.location.accuracyMeters.roundToInt()}m", persianDigits)
     }
     val altLine = altParts.joinToString(" · ").takeIf { it.isNotEmpty() }
 
-    val dateTimeText = buildString {
-        append(snapshot.jalaliDate.formatFullDate(persianDigits))
-        if (prefs.showClock) {
-            append(" · ")
-            append(snapshot.jalaliDate.formatTime(persianDigits, includeSeconds = true))
-        }
+    val dateTimeParts = mutableListOf<String>()
+    if (prefs.showDate) {
+        dateTimeParts += snapshot.jalaliDate.formatFullDate(persianDigits)
     }
+    if (prefs.showClock) {
+        dateTimeParts += snapshot.jalaliDate.formatTime(persianDigits, includeSeconds = true)
+    }
+    val dateTimeText = dateTimeParts.joinToString(" · ").takeIf { it.isNotEmpty() }
+
+    val footerText = buildList {
+        if (prefs.showPitch && compass.isAvailable && compass.hasReading) {
+            add("شیب ${GeoFormatter.formatPitch(compass.pitchDeg, persianDigits)}")
+        }
+        if (prefs.showCreator) {
+            add("دوربین شمس")
+        }
+    }.joinToString("  |  ").takeIf { it.isNotEmpty() }
 
     val customText = if (prefs.showCustomText) prefs.customWatermarkText.trim() else ""
     val logoFile = if (prefs.showCustomLogo && prefs.customLogoPath.isNotBlank()) {
@@ -343,142 +363,147 @@ fun LiveWatermarkCard(
         null
     }
 
+    val hasTextContent = customText.isNotEmpty() ||
+        dirText != null ||
+        coordsText != null ||
+        altLine != null ||
+        dateTimeText != null ||
+        footerText != null
+
+    if (!hasTextContent && logoFile == null) return
+
     val s = prefs.watermarkScale.coerceIn(0.55f, 1.35f)
 
     Surface(
-        modifier = modifier.widthIn(min = (150f * s).dp, max = (280f * s).dp),
+        modifier = modifier.widthIn(min = if (hasTextContent) (120f * s).dp else 0.dp, max = (280f * s).dp),
         shape = RoundedCornerShape((15f * s).dp),
         color = Color(0xD60A0C11),
         border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.45f)),
         shadowElevation = 6.dp,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = (13f * s).dp, vertical = (11f * s).dp),
+            modifier = Modifier
+                .height(IntrinsicSize.Min)
+                .padding(horizontal = (13f * s).dp, vertical = (11f * s).dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy((9f * s).dp),
         ) {
-            // RTL start edge (right): solar amber vertical accent bar
-            Box(
-                modifier = Modifier
-                    .width((3.2f * s).dp)
-                    .height(
-                        (when {
-                            customText.isNotEmpty() && altLine != null -> 86f
-                            customText.isNotEmpty() || altLine != null -> 70f
-                            else -> 56f
-                        } * s).dp,
-                    )
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(SolarAmber),
-            )
-            Column(
-                modifier = Modifier.weight(1f, fill = false),
-                verticalArrangement = Arrangement.spacedBy((2.5f * s).dp),
-                horizontalAlignment = Alignment.Start,
-            ) {
-                // Optional custom word / project label
-                if (customText.isNotEmpty()) {
-                    Text(
-                        text = customText,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            color = SolarAmber,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = (11f * s).sp,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                // Row 1: Mini compass needle + azimuth
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy((5f * s).dp),
+            if (hasTextContent) {
+                // RTL start edge (right): solar amber vertical accent bar auto-sized to content
+                Box(
+                    modifier = Modifier
+                        .width((3.2f * s).dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(SolarAmber),
+                )
+                Column(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy((2.5f * s).dp),
+                    horizontalAlignment = Alignment.Start,
                 ) {
-                    MiniCompassGlyph(azimuthDeg = activeAz, modifier = Modifier.size((15f * s).dp))
-                    Text(
-                        text = dirText,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            color = SlateTextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = (11f * s).sp,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                    // Optional custom word / project label
+                    if (customText.isNotEmpty()) {
+                        Text(
+                            text = customText,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = SolarAmber,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = (10.5f * s).sp,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
 
-                // Row 2: GPS coordinates
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy((4f * s).dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LocationOn,
-                        contentDescription = null,
-                        tint = SolarAmber,
-                        modifier = Modifier.size((11.5f * s).dp),
-                    )
-                    Text(
-                        text = coordsText,
-                        style = TelemetryTextStyle.copy(color = SolarAmber, fontSize = (9.5f * s).sp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                // Optional Altitude + Accuracy
-                if (altLine != null) {
-                    Text(
-                        text = altLine,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = SlateTextSecondary,
-                            fontSize = (9.5f * s).sp,
-                        ),
-                        maxLines = 1,
-                    )
-                }
-
-                // Row 3: Jalali Date & Time
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy((4f * s).dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CalendarMonth,
-                        contentDescription = null,
-                        tint = SlateTextSecondary,
-                        modifier = Modifier.size((10.5f * s).dp),
-                    )
-                    Text(
-                        text = dateTimeText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = SlateTextPrimary.copy(alpha = 0.9f),
-                            fontSize = (9.5f * s).sp,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                // Optional Pitch + App label
-                if ((prefs.showPitch && compass.isAvailable && compass.hasReading) || prefs.showCreator) {
-                    val footer = buildList {
-                        if (prefs.showPitch && compass.isAvailable && compass.hasReading) {
-                            add("شیب ${GeoFormatter.formatPitch(compass.pitchDeg, persianDigits)}")
+                    // Optional direction / mini compass needle + azimuth (compact balanced size)
+                    if (dirText != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy((5f * s).dp),
+                        ) {
+                            MiniCompassGlyph(azimuthDeg = activeAz, modifier = Modifier.size((13.5f * s).dp))
+                            Text(
+                                text = dirText,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    color = SlateTextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = (9.8f * s).sp,
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        if (prefs.showCreator) {
-                            add("دوربین شمس")
+                    }
+
+                    // Optional GPS coordinates
+                    if (coordsText != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy((4f * s).dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocationOn,
+                                contentDescription = null,
+                                tint = SolarAmber,
+                                modifier = Modifier.size((11.5f * s).dp),
+                            )
+                            Text(
+                                text = coordsText,
+                                style = TelemetryTextStyle.copy(color = SolarAmber, fontSize = (9.5f * s).sp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                    }.joinToString("  |  ")
-                    Text(
-                        text = footer,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = SlateTextSecondary.copy(alpha = 0.92f),
-                            fontSize = (9f * s).sp,
-                        ),
-                        maxLines = 1,
-                    )
+                    }
+
+                    // Optional Altitude + Accuracy
+                    if (altLine != null) {
+                        Text(
+                            text = altLine,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = SlateTextSecondary,
+                                fontSize = (9.5f * s).sp,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+
+                    // Optional Jalali Date / Time
+                    if (dateTimeText != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy((4f * s).dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CalendarMonth,
+                                contentDescription = null,
+                                tint = SlateTextSecondary,
+                                modifier = Modifier.size((10.5f * s).dp),
+                            )
+                            Text(
+                                text = dateTimeText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = SlateTextPrimary.copy(alpha = 0.9f),
+                                    fontSize = (9.5f * s).sp,
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    // Optional Pitch + App label
+                    if (footerText != null) {
+                        Text(
+                            text = footerText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = SlateTextSecondary.copy(alpha = 0.92f),
+                                fontSize = (9f * s).sp,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
 

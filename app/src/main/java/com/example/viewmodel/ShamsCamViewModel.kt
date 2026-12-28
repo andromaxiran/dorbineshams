@@ -294,6 +294,18 @@ class ShamsCamViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepo.setWatermarkCorner(corner) }
     }
 
+    fun setShowDirection(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setShowDirection(enabled) }
+    }
+
+    fun setShowCoordinates(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setShowCoordinates(enabled) }
+    }
+
+    fun setShowDate(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setShowDate(enabled) }
+    }
+
     fun setShowClock(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setShowClock(enabled) }
     }
@@ -304,6 +316,10 @@ class ShamsCamViewModel(application: Application) : AndroidViewModel(application
 
     fun setShowAltitude(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setShowAltitude(enabled) }
+    }
+
+    fun setShowAccuracy(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setShowAccuracy(enabled) }
     }
 
     fun setShowPitch(enabled: Boolean) {

@@ -322,7 +322,10 @@ fun CameraScreen(
 
     // Render Persian Canvas watermark card bitmap for video recording GPU burn-in (~4 Hz max)
     LaunchedEffect(snapshot) {
-        if (!prefs.showWatermark) return@LaunchedEffect
+        if (!prefs.showWatermark) {
+            glEffect.clearWatermarkBitmap()
+            return@LaunchedEffect
+        }
         val bitmap = withContext(Dispatchers.Default) {
             WatermarkRenderer.renderCardBitmap(context, snapshot, scale = 1.25f)
         }

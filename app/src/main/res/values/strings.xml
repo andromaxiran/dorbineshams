@@ -96,6 +96,11 @@
     <string name="setting_show_pitch">نمایش زاویه شیب دوربین</string>
     <string name="setting_show_watermark">فعال بودن واترمارک روی خروجی</string>
     <string name="setting_watermark_corner">محل کارت واترمارک</string>
+    <string name="setting_watermark_items">آیتم‌های روی کارت واترمارک</string>
+    <string name="setting_show_direction">نمایش جهت و زاویه قطب‌نما</string>
+    <string name="setting_show_coordinates">نمایش مختصات GPS</string>
+    <string name="setting_show_accuracy">نمایش دقت GPS (±متر)</string>
+    <string name="setting_show_date">نمایش تاریخ شمسی</string>
     <string name="setting_show_clock">نمایش ساعت زنده</string>
     <string name="setting_show_creator">نمایش نام دوربین شمس روی کارت</string>
     <string name="setting_persian_digits">استفاده از ارقام فارسی</string>

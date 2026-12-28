@@ -192,18 +192,6 @@ fun SettingsBottomSheet(
                         onCheckedChange = viewModel::setShowCompassHud,
                         testTag = "toggle_compass_hud",
                     )
-                    SwitchSettingRow(
-                        label = stringResource(R.string.setting_show_altitude),
-                        checked = preferences.showAltitude,
-                        onCheckedChange = viewModel::setShowAltitude,
-                        testTag = "toggle_altitude",
-                    )
-                    SwitchSettingRow(
-                        label = stringResource(R.string.setting_show_pitch),
-                        checked = preferences.showPitch,
-                        onCheckedChange = viewModel::setShowPitch,
-                        testTag = "toggle_pitch",
-                    )
 
                     Text(
                         text = stringResource(R.string.compass_calibrate_tip),
@@ -452,11 +440,51 @@ fun SettingsBottomSheet(
 
                     HorizontalDivider(color = HairlineBorder)
 
+                    Text(
+                        text = stringResource(R.string.setting_watermark_items),
+                        style = MaterialTheme.typography.labelLarge.copy(color = SlateTextPrimary),
+                    )
+                    SwitchSettingRow(
+                        label = stringResource(R.string.setting_show_direction),
+                        checked = preferences.showDirection,
+                        onCheckedChange = viewModel::setShowDirection,
+                        testTag = "toggle_direction",
+                    )
+                    SwitchSettingRow(
+                        label = stringResource(R.string.setting_show_coordinates),
+                        checked = preferences.showCoordinates,
+                        onCheckedChange = viewModel::setShowCoordinates,
+                        testTag = "toggle_coordinates",
+                    )
+                    SwitchSettingRow(
+                        label = stringResource(R.string.setting_show_altitude),
+                        checked = preferences.showAltitude,
+                        onCheckedChange = viewModel::setShowAltitude,
+                        testTag = "toggle_altitude",
+                    )
+                    SwitchSettingRow(
+                        label = stringResource(R.string.setting_show_accuracy),
+                        checked = preferences.showAccuracy,
+                        onCheckedChange = viewModel::setShowAccuracy,
+                        testTag = "toggle_accuracy",
+                    )
+                    SwitchSettingRow(
+                        label = stringResource(R.string.setting_show_date),
+                        checked = preferences.showDate,
+                        onCheckedChange = viewModel::setShowDate,
+                        testTag = "toggle_date",
+                    )
                     SwitchSettingRow(
                         label = stringResource(R.string.setting_show_clock),
                         checked = preferences.showClock,
                         onCheckedChange = viewModel::setShowClock,
                         testTag = "toggle_clock",
+                    )
+                    SwitchSettingRow(
+                        label = stringResource(R.string.setting_show_pitch),
+                        checked = preferences.showPitch,
+                        onCheckedChange = viewModel::setShowPitch,
+                        testTag = "toggle_pitch",
                     )
                     SwitchSettingRow(
                         label = stringResource(R.string.setting_show_creator),

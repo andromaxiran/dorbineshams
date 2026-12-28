@@ -24,9 +24,13 @@ class PreferencesRepository(private val context: Context) {
     private object Keys {
         val SHOW_WATERMARK = booleanPreferencesKey("show_watermark")
         val WATERMARK_CORNER = stringPreferencesKey("watermark_corner")
+        val SHOW_DIRECTION = booleanPreferencesKey("show_direction")
+        val SHOW_COORDINATES = booleanPreferencesKey("show_coordinates")
+        val SHOW_DATE = booleanPreferencesKey("show_date")
         val SHOW_CLOCK = booleanPreferencesKey("show_clock")
         val SHOW_CREATOR = booleanPreferencesKey("show_creator")
         val SHOW_ALTITUDE = booleanPreferencesKey("show_altitude")
+        val SHOW_ACCURACY = booleanPreferencesKey("show_accuracy")
         val SHOW_PITCH = booleanPreferencesKey("show_pitch")
         val SHOW_COMPASS_HUD = booleanPreferencesKey("show_compass_hud")
         val NORTH_REFERENCE = stringPreferencesKey("north_reference")
@@ -48,9 +52,13 @@ class PreferencesRepository(private val context: Context) {
             watermarkCorner = runCatching {
                 WatermarkCorner.valueOf(prefs[Keys.WATERMARK_CORNER] ?: "")
             }.getOrDefault(WatermarkCorner.BOTTOM_START),
+            showDirection = prefs[Keys.SHOW_DIRECTION] ?: true,
+            showCoordinates = prefs[Keys.SHOW_COORDINATES] ?: true,
+            showDate = prefs[Keys.SHOW_DATE] ?: true,
             showClock = prefs[Keys.SHOW_CLOCK] ?: true,
             showCreator = prefs[Keys.SHOW_CREATOR] ?: true,
             showAltitude = prefs[Keys.SHOW_ALTITUDE] ?: true,
+            showAccuracy = prefs[Keys.SHOW_ACCURACY] ?: true,
             showPitch = prefs[Keys.SHOW_PITCH] ?: true,
             showCompassHud = prefs[Keys.SHOW_COMPASS_HUD] ?: true,
             northReference = runCatching {
@@ -81,6 +89,18 @@ class PreferencesRepository(private val context: Context) {
         context.shamsDataStore.edit { it[Keys.WATERMARK_CORNER] = corner.name }
     }
 
+    suspend fun setShowDirection(value: Boolean) {
+        context.shamsDataStore.edit { it[Keys.SHOW_DIRECTION] = value }
+    }
+
+    suspend fun setShowCoordinates(value: Boolean) {
+        context.shamsDataStore.edit { it[Keys.SHOW_COORDINATES] = value }
+    }
+
+    suspend fun setShowDate(value: Boolean) {
+        context.shamsDataStore.edit { it[Keys.SHOW_DATE] = value }
+    }
+
     suspend fun setShowClock(value: Boolean) {
         context.shamsDataStore.edit { it[Keys.SHOW_CLOCK] = value }
     }
@@ -91,6 +111,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setShowAltitude(value: Boolean) {
         context.shamsDataStore.edit { it[Keys.SHOW_ALTITUDE] = value }
+    }
+
+    suspend fun setShowAccuracy(value: Boolean) {
+        context.shamsDataStore.edit { it[Keys.SHOW_ACCURACY] = value }
     }
 
     suspend fun setShowPitch(value: Boolean) {

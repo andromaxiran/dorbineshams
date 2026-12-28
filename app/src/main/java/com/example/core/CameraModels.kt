@@ -188,9 +188,13 @@ data class LocationReading(
 data class CameraPreferences(
     val showWatermark: Boolean = true,
     val watermarkCorner: WatermarkCorner = WatermarkCorner.BOTTOM_START,
+    val showDirection: Boolean = true,
+    val showCoordinates: Boolean = true,
+    val showDate: Boolean = true,
     val showClock: Boolean = true,
     val showCreator: Boolean = true,
     val showAltitude: Boolean = true,
+    val showAccuracy: Boolean = true,
     val showPitch: Boolean = true,
     val showCompassHud: Boolean = true,
     val northReference: NorthReference = NorthReference.TRUE,

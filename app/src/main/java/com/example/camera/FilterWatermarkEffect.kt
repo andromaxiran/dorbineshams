@@ -176,6 +176,9 @@ class FilterWatermarkEffect(
 
     @Volatile
     private var pendingWatermarkBitmap: Bitmap? = null
+
+    @Volatile
+    private var clearWatermarkPending: Boolean = false
     private var watermarkTexWidth = 0
     private var watermarkTexHeight = 0
     private var isInitialized = false
@@ -228,14 +231,28 @@ class FilterWatermarkEffect(
         recordingBaseSensorToDisplayDeg = null
     }
 
-    fun updateWatermarkBitmap(bitmap: Bitmap) {
+    fun updateWatermarkBitmap(bitmap: Bitmap?) {
+        if (bitmap == null) {
+            clearWatermarkBitmap()
+            return
+        }
         if (isReleased) {
             bitmap.recycle()
             return
         }
+        clearWatermarkPending = false
         val previous = pendingWatermarkBitmap
         pendingWatermarkBitmap = bitmap
         if (previous != null && previous !== bitmap && !previous.isRecycled) {
+            previous.recycle()
+        }
+    }
+
+    fun clearWatermarkBitmap() {
+        clearWatermarkPending = true
+        val previous = pendingWatermarkBitmap
+        pendingWatermarkBitmap = null
+        if (previous != null && !previous.isRecycled) {
             previous.recycle()
         }
     }
@@ -317,7 +334,12 @@ class FilterWatermarkEffect(
             st.updateTexImage()
             st.getTransformMatrix(surfaceTexMatrix)
 
-            // Upload refreshed Persian watermark card bitmap if available
+            // Clear or upload refreshed Persian watermark card bitmap
+            if (clearWatermarkPending) {
+                clearWatermarkPending = false
+                watermarkTexWidth = 0
+                watermarkTexHeight = 0
+            }
             val pending = pendingWatermarkBitmap
             if (pending != null && !pending.isRecycled) {
                 pendingWatermarkBitmap = null

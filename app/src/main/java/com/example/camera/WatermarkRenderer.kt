@@ -79,7 +79,7 @@ object WatermarkRenderer {
         context: Context,
         snapshot: WatermarkSnapshot,
         scale: Float = 1f,
-    ): Bitmap {
+    ): Bitmap? {
         val prefs = snapshot.preferences
         val persianDigits = prefs.persianDigits
         val hasDecl = snapshot.location.hasFix
@@ -87,41 +87,49 @@ object WatermarkRenderer {
         val customText = if (prefs.showCustomText) prefs.customWatermarkText.trim() else ""
         val logoBitmap = if (prefs.showCustomLogo) loadCustomLogo(prefs.customLogoPath) else null
 
-        val dirLine = if (snapshot.compass.isAvailable && snapshot.compass.hasReading) {
-            val az = snapshot.compass.activeAzimuth(prefs.northReference, hasDecl)
-            val azInt = az.roundToInt() % 360
-            val cardinal = GeoFormatter.cardinalNameFa(az)
-            val refLabel = if (prefs.northReference == NorthReference.TRUE && hasDecl) {
-                "شمال حقیقی"
+        val dirLine = if (prefs.showDirection) {
+            if (snapshot.compass.isAvailable && snapshot.compass.hasReading) {
+                val az = snapshot.compass.activeAzimuth(prefs.northReference, hasDecl)
+                val azInt = az.roundToInt() % 360
+                val cardinal = GeoFormatter.cardinalNameFa(az)
+                val refLabel = if (prefs.northReference == NorthReference.TRUE && hasDecl) {
+                    "شمال حقیقی"
+                } else {
+                    "شمال مغناطیسی"
+                }
+                formatNumber("${azInt}° $cardinal · $refLabel", persianDigits)
+            } else if (!snapshot.compass.isAvailable) {
+                "قطب‌نما در دسترس نیست"
             } else {
-                "شمال مغناطیسی"
+                "در حال خواندن جهت…"
             }
-            formatNumber("${azInt}° $cardinal · $refLabel", persianDigits)
-        } else if (!snapshot.compass.isAvailable) {
-            "قطب‌نما در دسترس نیست"
         } else {
-            "در حال خواندن جهت…"
+            null
         }
 
-        val coordsLine = if (snapshot.location.hasFix && snapshot.location.latitude != null && snapshot.location.longitude != null) {
-            when (prefs.coordinateFormat) {
-                CoordinateFormat.DD -> GeoFormatter.formatDD(
-                    snapshot.location.latitude,
-                    snapshot.location.longitude,
-                    persianDigits,
-                )
-                CoordinateFormat.DMS -> GeoFormatter.formatDMS(
-                    snapshot.location.latitude,
-                    snapshot.location.longitude,
-                    persianDigits,
-                )
+        val coordsLine = if (prefs.showCoordinates) {
+            if (snapshot.location.hasFix && snapshot.location.latitude != null && snapshot.location.longitude != null) {
+                when (prefs.coordinateFormat) {
+                    CoordinateFormat.DD -> GeoFormatter.formatDD(
+                        snapshot.location.latitude,
+                        snapshot.location.longitude,
+                        persianDigits,
+                    )
+                    CoordinateFormat.DMS -> GeoFormatter.formatDMS(
+                        snapshot.location.latitude,
+                        snapshot.location.longitude,
+                        persianDigits,
+                    )
+                }
+            } else if (!snapshot.location.permissionGranted) {
+                "بدون دسترسی GPS"
+            } else if (!snapshot.location.isProviderEnabled) {
+                "موقعیت گوشی خاموش است"
+            } else {
+                "در انتظار سیگنال GPS…"
             }
-        } else if (!snapshot.location.permissionGranted) {
-            "بدون دسترسی GPS"
-        } else if (!snapshot.location.isProviderEnabled) {
-            "موقعیت گوشی خاموش است"
         } else {
-            "در انتظار سیگنال GPS…"
+            null
         }
 
         val altParts = mutableListOf<String>()
@@ -130,18 +138,19 @@ object WatermarkRenderer {
                 altParts += "ارتفاع $it"
             }
         }
-        if (snapshot.location.accuracyMeters != null && snapshot.location.hasFix) {
+        if (prefs.showAccuracy && snapshot.location.accuracyMeters != null && snapshot.location.hasFix) {
             altParts += formatNumber("±${snapshot.location.accuracyMeters.roundToInt()}m", persianDigits)
         }
         val altLine = altParts.joinToString(" · ").takeIf { it.isNotEmpty() }
 
-        val dateTimeLine = buildString {
-            append(snapshot.jalaliDate.formatFullDate(persianDigits))
-            if (prefs.showClock) {
-                append(" · ")
-                append(snapshot.jalaliDate.formatTime(persianDigits, includeSeconds = true))
-            }
+        val dateTimeParts = mutableListOf<String>()
+        if (prefs.showDate) {
+            dateTimeParts += snapshot.jalaliDate.formatFullDate(persianDigits)
         }
+        if (prefs.showClock) {
+            dateTimeParts += snapshot.jalaliDate.formatTime(persianDigits, includeSeconds = true)
+        }
+        val dateTimeLine = dateTimeParts.joinToString(" · ").takeIf { it.isNotEmpty() }
 
         val bottomMetaParts = mutableListOf<String>()
         if (prefs.showPitch && snapshot.compass.isAvailable && snapshot.compass.hasReading) {
@@ -152,14 +161,24 @@ object WatermarkRenderer {
         }
         val bottomMetaLine = bottomMetaParts.joinToString("  |  ").takeIf { it.isNotEmpty() }
 
-        // Generous readable spacing & crisp border metrics
+        val hasTextContent = customText.isNotEmpty() ||
+            dirLine != null ||
+            coordsLine != null ||
+            altLine != null ||
+            dateTimeLine != null ||
+            bottomMetaLine != null
+        if (!hasTextContent && logoBitmap == null) {
+            return null
+        }
+
+        // Generous readable spacing & crisp border metrics (balanced direction/azimuth row)
         val padH = 26f * scale
         val padV = 20f * scale
         val accentWidth = 5.5f * scale
         val lineGap = 10f * scale
-        val compassSize = 28f * scale
+        val compassSize = 23f * scale
         val logoSize = 44f * scale
-        val logoGap = 14f * scale
+        val logoGap = if (hasTextContent) 14f * scale else 0f
         val cornerRadius = 20f * scale
         val outerInset = 3f * scale
 
@@ -174,7 +193,7 @@ object WatermarkRenderer {
         }
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(255, 245, 247, 250)
-            textSize = 23f * scale
+            textSize = 19.5f * scale
             typeface = Typeface.create(faTypeface, Typeface.BOLD)
             textAlign = Paint.Align.RIGHT
         }
@@ -198,10 +217,10 @@ object WatermarkRenderer {
         }
 
         val customWidth = if (customText.isNotEmpty()) customPaint.measureText(customText) else 0f
-        val dirWidth = titlePaint.measureText(dirLine) + compassSize + (12f * scale)
-        val coordWidth = coordPaint.measureText(coordsLine)
+        val dirWidth = dirLine?.let { titlePaint.measureText(it) + compassSize + (10f * scale) } ?: 0f
+        val coordWidth = coordsLine?.let { coordPaint.measureText(it) } ?: 0f
         val altWidth = altLine?.let { bodyPaint.measureText(it) } ?: 0f
-        val dateWidth = bodyPaint.measureText(dateTimeLine)
+        val dateWidth = dateTimeLine?.let { bodyPaint.measureText(it) } ?: 0f
         val metaWidth = bottomMetaLine?.let { metaPaint.measureText(it) } ?: 0f
 
         val textBlockWidth = max(
@@ -209,27 +228,34 @@ object WatermarkRenderer {
             max(max(altWidth, dateWidth), metaWidth),
         )
         val logoReserve = if (logoBitmap != null) logoSize + logoGap else 0f
-        val width = (textBlockWidth + logoReserve + padH * 2f + accentWidth + 14f * scale + outerInset * 2f)
+        val accentReserve = if (hasTextContent) accentWidth + 14f * scale else 0f
+        val width = (textBlockWidth + logoReserve + padH * 2f + accentReserve + outerInset * 2f)
             .roundToInt()
-            .coerceAtLeast(220)
+            .coerceAtLeast(if (hasTextContent) 160 else 96)
 
-        var contentHeight = 0f
         val customH = if (customText.isNotEmpty()) textHeight(customPaint) else 0f
         val titleH = max(textHeight(titlePaint), compassSize)
         val coordH = textHeight(coordPaint)
         val bodyH = textHeight(bodyPaint)
         val metaH = textHeight(metaPaint)
 
-        if (customText.isNotEmpty()) contentHeight += customH + lineGap
-        contentHeight += titleH + lineGap
-        contentHeight += coordH + lineGap
-        if (altLine != null) contentHeight += bodyH + lineGap
-        contentHeight += bodyH
-        if (bottomMetaLine != null) contentHeight += lineGap + metaH
+        val rowHeights = mutableListOf<Float>()
+        if (customText.isNotEmpty()) rowHeights += customH
+        if (dirLine != null) rowHeights += titleH
+        if (coordsLine != null) rowHeights += coordH
+        if (altLine != null) rowHeights += bodyH
+        if (dateTimeLine != null) rowHeights += bodyH
+        if (bottomMetaLine != null) rowHeights += metaH
+
+        val contentHeight = if (rowHeights.isEmpty()) {
+            0f
+        } else {
+            rowHeights.sum() + lineGap * (rowHeights.size - 1)
+        }
 
         val height = (max(contentHeight, if (logoBitmap != null) logoSize else 0f) + padV * 2f + outerInset * 2f)
             .roundToInt()
-            .coerceAtLeast(100)
+            .coerceAtLeast(80)
 
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
@@ -256,72 +282,94 @@ object WatermarkRenderer {
         }
         canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, borderPaint)
 
-        // Solar amber vertical accent bar on the right (RTL start edge)
-        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(255, 245, 166, 35)
-            style = Paint.Style.FILL
-        }
+        // Solar amber vertical accent bar on the right (RTL start edge) when text is present
         val accentRight = cardRect.right - padH * 0.55f
-        val accentRect = RectF(
-            accentRight - accentWidth,
-            cardRect.top + padV,
-            accentRight,
-            cardRect.bottom - padV,
-        )
-        canvas.drawRoundRect(accentRect, accentWidth / 2f, accentWidth / 2f, accentPaint)
+        val textRight = if (hasTextContent) {
+            val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(255, 245, 166, 35)
+                style = Paint.Style.FILL
+            }
+            val accentRect = RectF(
+                accentRight - accentWidth,
+                cardRect.top + padV,
+                accentRight,
+                cardRect.bottom - padV,
+            )
+            canvas.drawRoundRect(accentRect, accentWidth / 2f, accentWidth / 2f, accentPaint)
+            accentRect.left - 16f * scale
+        } else {
+            cardRect.right - padH
+        }
 
-        val textRight = accentRect.left - 16f * scale
-        var cursorY = cardRect.top + padV
+        // Vertically center the text stack inside the card when logo is taller than the text
+        var cursorY = cardRect.top + (cardRect.height() - contentHeight) / 2f
+        var drewAnyTextRow = false
 
         // Optional custom word / project label row
         if (customText.isNotEmpty()) {
             canvas.drawText(customText, textRight, cursorY - customPaint.fontMetrics.ascent, customPaint)
             cursorY += customH + lineGap
+            drewAnyTextRow = true
         }
 
-        // Row 1: Compass badge + azimuth text
-        val compassCx = textRight - compassSize / 2f
-        val compassCy = cursorY + titleH / 2f
-        val activeAz = if (snapshot.compass.isAvailable && snapshot.compass.hasReading) {
-            snapshot.compass.activeAzimuth(prefs.northReference, hasDecl)
-        } else {
-            0f
+        // Optional Direction / Compass badge + azimuth text
+        if (dirLine != null) {
+            val compassCx = textRight - compassSize / 2f
+            val compassCy = cursorY + titleH / 2f
+            val activeAz = if (snapshot.compass.isAvailable && snapshot.compass.hasReading) {
+                snapshot.compass.activeAzimuth(prefs.northReference, hasDecl)
+            } else {
+                0f
+            }
+            drawMiniCompass(canvas, compassCx, compassCy, compassSize / 2f, activeAz, scale)
+
+            val titleBaseline = cursorY + titleH / 2f - (titlePaint.fontMetrics.ascent + titlePaint.fontMetrics.descent) / 2f
+            canvas.drawText(dirLine, textRight - compassSize - 9f * scale, titleBaseline, titlePaint)
+            cursorY += titleH + lineGap
+            drewAnyTextRow = true
         }
-        drawMiniCompass(canvas, compassCx, compassCy, compassSize / 2f, activeAz, scale)
 
-        val titleBaseline = cursorY + titleH / 2f - (titlePaint.fontMetrics.ascent + titlePaint.fontMetrics.descent) / 2f
-        canvas.drawText(dirLine, textRight - compassSize - 10f * scale, titleBaseline, titlePaint)
-        cursorY += titleH + lineGap
-
-        // Row 2: GPS coordinates
-        canvas.drawText(coordsLine, textRight, cursorY - coordPaint.fontMetrics.ascent, coordPaint)
-        cursorY += coordH + lineGap
+        // Optional GPS coordinates row
+        if (coordsLine != null) {
+            canvas.drawText(coordsLine, textRight, cursorY - coordPaint.fontMetrics.ascent, coordPaint)
+            cursorY += coordH + lineGap
+            drewAnyTextRow = true
+        }
 
         // Optional Altitude + Accuracy row
         if (altLine != null) {
             canvas.drawText(altLine, textRight, cursorY - bodyPaint.fontMetrics.ascent, bodyPaint)
             cursorY += bodyH + lineGap
+            drewAnyTextRow = true
         }
 
-        // Jalali Date & Time row
-        canvas.drawText(dateTimeLine, textRight, cursorY - bodyPaint.fontMetrics.ascent, bodyPaint)
-        cursorY += bodyH
+        // Optional Jalali Date / Time row
+        if (dateTimeLine != null) {
+            canvas.drawText(dateTimeLine, textRight, cursorY - bodyPaint.fontMetrics.ascent, bodyPaint)
+            cursorY += bodyH + lineGap
+            drewAnyTextRow = true
+        }
 
-        // Optional Pitch + Creator credit row
+        // Optional Pitch + App title row
         if (bottomMetaLine != null) {
-            cursorY += lineGap
-            val divPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(66, 255, 255, 255)
-                strokeWidth = 1.2f * scale
+            if (drewAnyTextRow) {
+                val divPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(66, 255, 255, 255)
+                    strokeWidth = 1.2f * scale
+                }
+                val divLeft = cardRect.left + padH + logoReserve
+                canvas.drawLine(divLeft, cursorY - lineGap * 0.45f, textRight, cursorY - lineGap * 0.45f, divPaint)
             }
-            val divLeft = cardRect.left + padH + logoReserve
-            canvas.drawLine(divLeft, cursorY - lineGap * 0.45f, textRight, cursorY - lineGap * 0.45f, divPaint)
             canvas.drawText(bottomMetaLine, textRight, cursorY - metaPaint.fontMetrics.ascent, metaPaint)
         }
 
-        // Optional custom logo badge cleanly inset on the left side of the card
+        // Optional custom logo badge cleanly inset on the left (or centered if logo-only)
         if (logoBitmap != null && !logoBitmap.isRecycled) {
-            val logoLeft = cardRect.left + padH * 0.85f
+            val logoLeft = if (hasTextContent) {
+                cardRect.left + padH * 0.85f
+            } else {
+                cardRect.left + (cardRect.width() - logoSize) / 2f
+            }
             val logoTop = cardRect.top + (cardRect.height() - logoSize) / 2f
             val logoRect = RectF(logoLeft, logoTop, logoLeft + logoSize, logoTop + logoSize)
             drawRoundedLogo(canvas, logoBitmap, logoRect, 12f * scale, scale)
@@ -457,7 +505,7 @@ object WatermarkRenderer {
             val userScale = snapshot.preferences.watermarkScale.coerceIn(0.55f, 1.35f)
             val margin = (minDim * 0.07f).coerceAtLeast(32f)
             val baseScale = (minDim / 1080f).coerceIn(0.55f, 3.0f)
-            val rawCard = renderCardBitmap(context, snapshot, scale = baseScale * userScale)
+            val rawCard = renderCardBitmap(context, snapshot, scale = baseScale * userScale) ?: return output
 
             val maxCardW = (source.width - margin * 2f).coerceAtLeast(120f)
             val maxCardH = ((source.height - margin * 2f) * 0.44f).coerceAtLeast(80f)
