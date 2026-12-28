@@ -208,6 +208,8 @@ data class CameraPreferences(
     val customLogoPath: String = "",
     val showCustomLogo: Boolean = true,
     val watermarkScale: Float = 0.85f,
+    val proTextUnlocked: Boolean = false,
+    val proLogoUnlocked: Boolean = false,
 )
 
 data class WatermarkSnapshot(

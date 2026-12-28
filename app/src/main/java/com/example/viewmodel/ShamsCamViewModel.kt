@@ -4,8 +4,11 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.activity.result.ActivityResultRegistry
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.billing.BazaarBillingManager
+import com.example.billing.BillingUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -138,8 +141,27 @@ class ShamsCamViewModel(application: Application) : AndroidViewModel(application
     private val _showSettingsSheet = MutableStateFlow(false)
     val showSettingsSheet: StateFlow<Boolean> = _showSettingsSheet.asStateFlow()
 
+    private val _showProUpgradeSheet = MutableStateFlow(false)
+    val showProUpgradeSheet: StateFlow<Boolean> = _showProUpgradeSheet.asStateFlow()
+
+    private val _highlightedProSku = MutableStateFlow<String?>(null)
+    val highlightedProSku: StateFlow<String?> = _highlightedProSku.asStateFlow()
+
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastMessage: SharedFlow<String> = _toastMessage.asSharedFlow()
+
+    private val billingManager = BazaarBillingManager(
+        context = application,
+        onEntitlementsUnlocked = { unlockText, unlockLogo ->
+            viewModelScope.launch {
+                prefsRepo.setProEntitlements(unlockText, unlockLogo)
+                _showProUpgradeSheet.value = false
+                _highlightedProSku.value = null
+            }
+        },
+        onToast = { message -> emitMessage(message) },
+    )
+    val billingState: StateFlow<BillingUiState> = billingManager.state
 
     init {
         // Tick Jalali clock every second
@@ -207,6 +229,28 @@ class ShamsCamViewModel(application: Application) : AndroidViewModel(application
 
     fun setShowSettingsSheet(show: Boolean) {
         _showSettingsSheet.value = show
+    }
+
+    fun openProSheet(highlightSku: String? = null) {
+        _highlightedProSku.value = highlightSku
+        _showProUpgradeSheet.value = true
+        billingManager.clearStatusMessage()
+        if (billingManager.state.value.isConfigured) {
+            billingManager.connect()
+        }
+    }
+
+    fun dismissProSheet() {
+        _showProUpgradeSheet.value = false
+        _highlightedProSku.value = null
+    }
+
+    fun purchaseProProduct(registry: ActivityResultRegistry, productId: String) {
+        billingManager.purchase(registry, productId)
+    }
+
+    fun restoreProPurchases() {
+        billingManager.restorePurchases()
     }
 
     fun setGalleryFilter(filter: GalleryFilter) {
@@ -417,6 +461,7 @@ class ShamsCamViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         stopFieldSensors()
+        billingManager.disconnect()
         super.onCleared()
     }
 }

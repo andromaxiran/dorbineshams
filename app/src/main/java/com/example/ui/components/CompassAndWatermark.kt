@@ -356,8 +356,8 @@ fun LiveWatermarkCard(
         }
     }.joinToString("  |  ").takeIf { it.isNotEmpty() }
 
-    val customText = if (prefs.showCustomText) prefs.customWatermarkText.trim() else ""
-    val logoFile = if (prefs.showCustomLogo && prefs.customLogoPath.isNotBlank()) {
+    val customText = if (prefs.showCustomText && prefs.proTextUnlocked) prefs.customWatermarkText.trim() else ""
+    val logoFile = if (prefs.showCustomLogo && prefs.proLogoUnlocked && prefs.customLogoPath.isNotBlank()) {
         File(prefs.customLogoPath).takeIf { it.exists() }
     } else {
         null

@@ -44,6 +44,8 @@ class PreferencesRepository(private val context: Context) {
         val CUSTOM_LOGO_PATH = stringPreferencesKey("custom_logo_path")
         val SHOW_CUSTOM_LOGO = booleanPreferencesKey("show_custom_logo")
         val WATERMARK_SCALE = floatPreferencesKey("watermark_scale")
+        val PRO_TEXT_UNLOCKED = booleanPreferencesKey("pro_text_unlocked")
+        val PRO_LOGO_UNLOCKED = booleanPreferencesKey("pro_logo_unlocked")
     }
 
     val preferences: Flow<CameraPreferences> = context.shamsDataStore.data.map { prefs ->
@@ -78,6 +80,8 @@ class PreferencesRepository(private val context: Context) {
             customLogoPath = prefs[Keys.CUSTOM_LOGO_PATH] ?: "",
             showCustomLogo = prefs[Keys.SHOW_CUSTOM_LOGO] ?: true,
             watermarkScale = (prefs[Keys.WATERMARK_SCALE] ?: 0.85f).coerceIn(0.55f, 1.35f),
+            proTextUnlocked = prefs[Keys.PRO_TEXT_UNLOCKED] ?: false,
+            proLogoUnlocked = prefs[Keys.PRO_LOGO_UNLOCKED] ?: false,
         )
     }
 
@@ -167,5 +171,12 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setWatermarkScale(scale: Float) {
         context.shamsDataStore.edit { it[Keys.WATERMARK_SCALE] = scale.coerceIn(0.55f, 1.35f) }
+    }
+
+    suspend fun setProEntitlements(unlockText: Boolean, unlockLogo: Boolean) {
+        context.shamsDataStore.edit {
+            if (unlockText) it[Keys.PRO_TEXT_UNLOCKED] = true
+            if (unlockLogo) it[Keys.PRO_LOGO_UNLOCKED] = true
+        }
     }
 }

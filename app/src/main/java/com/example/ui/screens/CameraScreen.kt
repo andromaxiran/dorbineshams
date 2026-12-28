@@ -14,6 +14,7 @@ import android.view.OrientationEventListener
 import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.ViewGroup
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
@@ -140,6 +141,7 @@ import com.example.ui.components.CompassTapeHud
 import com.example.ui.components.FilterStrip
 import com.example.ui.components.FocusRing
 import com.example.ui.components.LiveWatermarkCard
+import com.example.ui.components.ProUpgradeBottomSheet
 import com.example.ui.components.RuleOfThirdsGrid
 import com.example.ui.theme.EmeraldReady
 import com.example.ui.theme.HairlineBorder
@@ -187,6 +189,10 @@ fun CameraScreen(
     val recordingDurationMs by viewModel.recordingDurationMs.collectAsStateWithLifecycle()
     val mediaItems by viewModel.mediaItems.collectAsStateWithLifecycle()
     val showSettings by viewModel.showSettingsSheet.collectAsStateWithLifecycle()
+    val showProSheet by viewModel.showProUpgradeSheet.collectAsStateWithLifecycle()
+    val highlightedProSku by viewModel.highlightedProSku.collectAsStateWithLifecycle()
+    val billingState by viewModel.billingState.collectAsStateWithLifecycle()
+    val registryOwner = LocalActivityResultRegistryOwner.current
 
     var hasCameraPerm by remember {
         mutableStateOf(
@@ -320,17 +326,23 @@ fun CameraScreen(
         glEffect.setWatermarkScale(prefs.watermarkScale)
     }
 
-    // Render Persian Canvas watermark card bitmap for video recording GPU burn-in (~4 Hz max)
-    LaunchedEffect(snapshot) {
+    // Render lightweight Persian watermark bitmap ONLY when displayed values/settings actually change
+    var lastWatermarkRenderKey by remember { mutableStateOf("") }
+    LaunchedEffect(snapshot, prefs.showWatermark) {
         if (!prefs.showWatermark) {
-            glEffect.clearWatermarkBitmap()
+            if (lastWatermarkRenderKey != "OFF") {
+                lastWatermarkRenderKey = "OFF"
+                glEffect.clearWatermarkBitmap()
+            }
             return@LaunchedEffect
         }
+        val key = WatermarkRenderer.computeRenderKey(snapshot)
+        if (key == lastWatermarkRenderKey) return@LaunchedEffect
+        lastWatermarkRenderKey = key
         val bitmap = withContext(Dispatchers.Default) {
-            WatermarkRenderer.renderCardBitmap(context, snapshot, scale = 1.25f)
+            WatermarkRenderer.renderCardBitmap(context, snapshot, scale = 0.95f)
         }
         glEffect.updateWatermarkBitmap(bitmap)
-        delay(220L)
     }
 
     // Auto-hide focus ring
@@ -712,11 +724,12 @@ fun CameraScreen(
                 } else {
                     24.dp
                 }
+                val zoomExtraPad = if (zoomRatio > 1.05f) 34.dp else 0.dp
                 val bottomPad = if (!isTop) {
                     when {
-                        isRecording -> if (isLandscape) 104.dp else 128.dp
-                        isFilterStripVisible -> if (isLandscape) 186.dp else 224.dp
-                        else -> if (isLandscape) 136.dp else 174.dp
+                        isRecording -> (if (isLandscape) 132.dp else 156.dp) + zoomExtraPad
+                        isFilterStripVisible -> (if (isLandscape) 196.dp else 232.dp) + zoomExtraPad
+                        else -> (if (isLandscape) 144.dp else 182.dp) + zoomExtraPad
                     }
                 } else {
                     24.dp
@@ -1173,6 +1186,26 @@ fun CameraScreen(
                 preferences = prefs,
                 viewModel = viewModel,
                 onDismiss = { viewModel.setShowSettingsSheet(false) },
+            )
+        }
+
+        // Cafe Bazaar Pro upgrade sheet (custom text / custom logo)
+        if (showProSheet) {
+            ProUpgradeBottomSheet(
+                billingState = billingState,
+                hasCustomText = prefs.proTextUnlocked,
+                hasCustomLogo = prefs.proLogoUnlocked,
+                highlightedProduct = highlightedProSku,
+                onPurchase = { sku ->
+                    val registry = registryOwner?.activityResultRegistry
+                    if (registry != null) {
+                        viewModel.purchaseProProduct(registry, sku)
+                    } else {
+                        viewModel.emitMessage("امکان باز کردن صفحه پرداخت در این وضعیت وجود ندارد")
+                    }
+                },
+                onRestore = viewModel::restoreProPurchases,
+                onDismiss = viewModel::dismissProSheet,
             )
         }
     }

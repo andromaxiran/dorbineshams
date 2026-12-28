@@ -38,6 +38,99 @@ object WatermarkRenderer {
     private var cachedLogoPath: String = ""
     private var cachedLogoModified: Long = 0L
     private var cachedLogoBitmap: Bitmap? = null
+    private var cachedLogoShader: BitmapShader? = null
+
+    // Reusable drawing objects to minimize GC pressure during video recording
+    private val customPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val coordPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val metaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(214, 10, 12, 17)
+        style = Paint.Style.FILL
+    }
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(128, 255, 255, 255)
+        style = Paint.Style.STROKE
+    }
+    private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(255, 245, 166, 35)
+        style = Paint.Style.FILL
+    }
+    private val divPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(66, 255, 255, 255)
+    }
+    private val logoBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(230, 22, 26, 34)
+    }
+    private val logoImgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val logoBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(120, 245, 166, 35)
+        style = Paint.Style.STROKE
+    }
+    private val compassRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(180, 245, 166, 35)
+        style = Paint.Style.STROKE
+    }
+    private val compassNorthPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(255, 239, 68, 68)
+        style = Paint.Style.FILL
+    }
+    private val compassSouthPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(245, 236, 239, 244)
+        style = Paint.Style.FILL
+    }
+    private val compassCenterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(255, 245, 166, 35)
+    }
+    private val cardRect = RectF()
+    private val accentRect = RectF()
+    private val logoRect = RectF()
+    private val logoMatrix = Matrix()
+    private val northPath = Path()
+    private val southPath = Path()
+
+    /**
+     * Lightweight fingerprint of the visible watermark text and style.
+     * Used to skip redundant Bitmap rendering and OpenGL texture uploads during video recording.
+     */
+    fun computeRenderKey(snapshot: WatermarkSnapshot): String {
+        val prefs = snapshot.preferences
+        if (!prefs.showWatermark) return "OFF"
+        val hasDecl = snapshot.location.hasFix
+        val az = if (prefs.showDirection && snapshot.compass.isAvailable && snapshot.compass.hasReading) {
+            snapshot.compass.activeAzimuth(prefs.northReference, hasDecl).roundToInt() % 360
+        } else {
+            -1
+        }
+        val pitch = if (prefs.showPitch && snapshot.compass.isAvailable && snapshot.compass.hasReading) {
+            snapshot.compass.pitchDeg.roundToInt()
+        } else {
+            -999
+        }
+        val customText = if (prefs.showCustomText && prefs.proTextUnlocked) prefs.customWatermarkText.trim() else ""
+        val logoKey = if (prefs.showCustomLogo && prefs.proLogoUnlocked) prefs.customLogoPath else ""
+        val dateStr = if (prefs.showDate) snapshot.jalaliDate.formatFullDate(prefs.persianDigits) else ""
+        val timeStr = if (prefs.showClock) snapshot.jalaliDate.formatTime(prefs.persianDigits, includeSeconds = true) else ""
+        val latStr = if (prefs.showCoordinates) snapshot.location.latitude?.let { "%.5f".format(it) } ?: "N" else ""
+        val lonStr = if (prefs.showCoordinates) snapshot.location.longitude?.let { "%.5f".format(it) } ?: "N" else ""
+        val altStr = if (prefs.showAltitude) snapshot.location.altitudeMeters?.roundToInt()?.toString() ?: "" else ""
+        val accStr = if (prefs.showAccuracy && snapshot.location.hasFix) snapshot.location.accuracyMeters?.roundToInt()?.toString() ?: "" else ""
+        return buildString(96) {
+            append(prefs.persianDigits).append('|')
+            append(prefs.northReference.ordinal).append('|')
+            append(prefs.coordinateFormat.ordinal).append('|')
+            append(prefs.showDirection).append(az).append('|')
+            append(prefs.showCoordinates).append(latStr).append(',').append(lonStr).append('|')
+            append(snapshot.location.permissionGranted).append(snapshot.location.isProviderEnabled).append('|')
+            append(snapshot.compass.isAvailable).append(snapshot.compass.hasReading).append('|')
+            append(altStr).append('|').append(accStr).append('|')
+            append(dateStr).append('|').append(timeStr).append('|')
+            append(pitch).append('|').append(prefs.showCreator).append('|')
+            append(customText).append('|').append(logoKey)
+        }
+    }
 
     private fun persianTypeface(context: Context): Typeface {
         cachedPersianTypeface?.let { return it }
@@ -56,9 +149,21 @@ object WatermarkRenderer {
     }
 
     private fun loadCustomLogo(path: String): Bitmap? {
-        if (path.isBlank()) return null
+        if (path.isBlank()) {
+            cachedLogoPath = ""
+            cachedLogoModified = 0L
+            cachedLogoBitmap = null
+            cachedLogoShader = null
+            return null
+        }
         val file = File(path)
-        if (!file.exists()) return null
+        if (!file.exists()) {
+            cachedLogoPath = ""
+            cachedLogoModified = 0L
+            cachedLogoBitmap = null
+            cachedLogoShader = null
+            return null
+        }
         val modified = file.lastModified()
         val existing = cachedLogoBitmap
         if (cachedLogoPath == path && cachedLogoModified == modified && existing != null && !existing.isRecycled) {
@@ -68,6 +173,7 @@ object WatermarkRenderer {
         cachedLogoPath = path
         cachedLogoModified = modified
         cachedLogoBitmap = decoded
+        cachedLogoShader = BitmapShader(decoded, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
         return decoded
     }
 
@@ -75,6 +181,7 @@ object WatermarkRenderer {
      * Renders the minimal frosted-glass Persian field watermark card as a premultiplied ARGB_8888 Bitmap.
      * Includes generous inner padding, crisp border, optional custom word/project title, and optional custom logo.
      */
+    @Synchronized
     fun renderCardBitmap(
         context: Context,
         snapshot: WatermarkSnapshot,
@@ -84,8 +191,8 @@ object WatermarkRenderer {
         val persianDigits = prefs.persianDigits
         val hasDecl = snapshot.location.hasFix
 
-        val customText = if (prefs.showCustomText) prefs.customWatermarkText.trim() else ""
-        val logoBitmap = if (prefs.showCustomLogo) loadCustomLogo(prefs.customLogoPath) else null
+        val customText = if (prefs.showCustomText && prefs.proTextUnlocked) prefs.customWatermarkText.trim() else ""
+        val logoBitmap = if (prefs.showCustomLogo && prefs.proLogoUnlocked) loadCustomLogo(prefs.customLogoPath) else null
 
         val dirLine = if (prefs.showDirection) {
             if (snapshot.compass.isAvailable && snapshot.compass.hasReading) {
@@ -185,31 +292,31 @@ object WatermarkRenderer {
         val faTypeface = persianTypeface(context)
         val monoTf = monoTypeface(context)
 
-        val customPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        customPaint.apply {
             color = Color.argb(255, 245, 166, 35)
             textSize = 21f * scale
             typeface = Typeface.create(faTypeface, Typeface.BOLD)
             textAlign = Paint.Align.RIGHT
         }
-        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        titlePaint.apply {
             color = Color.argb(255, 245, 247, 250)
             textSize = 19.5f * scale
             typeface = Typeface.create(faTypeface, Typeface.BOLD)
             textAlign = Paint.Align.RIGHT
         }
-        val coordPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        coordPaint.apply {
             color = Color.argb(250, 245, 180, 65)
             textSize = 17.5f * scale
             typeface = Typeface.create(monoTf, Typeface.BOLD)
             textAlign = Paint.Align.RIGHT
         }
-        val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        bodyPaint.apply {
             color = Color.argb(242, 236, 239, 244)
             textSize = 17.5f * scale
             typeface = Typeface.create(faTypeface, Typeface.NORMAL)
             textAlign = Paint.Align.RIGHT
         }
-        val metaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        metaPaint.apply {
             color = Color.argb(218, 180, 188, 200)
             textSize = 15.5f * scale
             typeface = Typeface.create(faTypeface, Typeface.NORMAL)
@@ -260,7 +367,7 @@ object WatermarkRenderer {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
-        val cardRect = RectF(
+        cardRect.set(
             outerInset,
             outerInset,
             width - outerInset,
@@ -268,28 +375,16 @@ object WatermarkRenderer {
         )
 
         // High-contrast frosted dark obsidian glass card for clear legibility outdoors
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(214, 10, 12, 17)
-            style = Paint.Style.FILL
-        }
         canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, bgPaint)
 
         // Crisp readable light border separating the card cleanly from any background
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(128, 255, 255, 255)
-            style = Paint.Style.STROKE
-            strokeWidth = 2.2f * scale
-        }
+        borderPaint.strokeWidth = 2.2f * scale
         canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, borderPaint)
 
         // Solar amber vertical accent bar on the right (RTL start edge) when text is present
         val accentRight = cardRect.right - padH * 0.55f
         val textRight = if (hasTextContent) {
-            val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(255, 245, 166, 35)
-                style = Paint.Style.FILL
-            }
-            val accentRect = RectF(
+            accentRect.set(
                 accentRight - accentWidth,
                 cardRect.top + padV,
                 accentRight,
@@ -353,10 +448,7 @@ object WatermarkRenderer {
         // Optional Pitch + App title row
         if (bottomMetaLine != null) {
             if (drewAnyTextRow) {
-                val divPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(66, 255, 255, 255)
-                    strokeWidth = 1.2f * scale
-                }
+                divPaint.strokeWidth = 1.2f * scale
                 val divLeft = cardRect.left + padH + logoReserve
                 canvas.drawLine(divLeft, cursorY - lineGap * 0.45f, textRight, cursorY - lineGap * 0.45f, divPaint)
             }
@@ -371,7 +463,7 @@ object WatermarkRenderer {
                 cardRect.left + (cardRect.width() - logoSize) / 2f
             }
             val logoTop = cardRect.top + (cardRect.height() - logoSize) / 2f
-            val logoRect = RectF(logoLeft, logoTop, logoLeft + logoSize, logoTop + logoSize)
+            logoRect.set(logoLeft, logoTop, logoLeft + logoSize, logoTop + logoSize)
             drawRoundedLogo(canvas, logoBitmap, logoRect, 12f * scale, scale)
         }
 
@@ -385,33 +477,26 @@ object WatermarkRenderer {
         radius: Float,
         scale: Float,
     ) {
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(230, 22, 26, 34)
-        }
-        canvas.drawRoundRect(dest, radius, radius, bgPaint)
+        canvas.drawRoundRect(dest, radius, radius, logoBgPaint)
 
-        val shader = BitmapShader(logo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-        val matrix = Matrix()
+        val shader = cachedLogoShader ?: BitmapShader(logo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).also {
+            cachedLogoShader = it
+        }
         val scaleX = dest.width() / logo.width.toFloat()
         val scaleY = dest.height() / logo.height.toFloat()
         val fitScale = min(scaleX, scaleY)
         val dx = dest.left + (dest.width() - logo.width * fitScale) / 2f
         val dy = dest.top + (dest.height() - logo.height * fitScale) / 2f
-        matrix.setScale(fitScale, fitScale)
-        matrix.postTranslate(dx, dy)
-        shader.setLocalMatrix(matrix)
+        logoMatrix.reset()
+        logoMatrix.setScale(fitScale, fitScale)
+        logoMatrix.postTranslate(dx, dy)
+        shader.setLocalMatrix(logoMatrix)
 
-        val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            this.shader = shader
-        }
-        canvas.drawRoundRect(dest, radius, radius, imgPaint)
+        logoImgPaint.shader = shader
+        canvas.drawRoundRect(dest, radius, radius, logoImgPaint)
 
-        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(120, 245, 166, 35)
-            style = Paint.Style.STROKE
-            strokeWidth = 1.6f * scale
-        }
-        canvas.drawRoundRect(dest, radius, radius, border)
+        logoBorderPaint.strokeWidth = 1.6f * scale
+        canvas.drawRoundRect(dest, radius, radius, logoBorderPaint)
     }
 
     private fun drawMiniCompass(
@@ -422,12 +507,8 @@ object WatermarkRenderer {
         azimuthDeg: Float,
         scale: Float,
     ) {
-        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(180, 245, 166, 35)
-            style = Paint.Style.STROKE
-            strokeWidth = 1.8f * scale
-        }
-        canvas.drawCircle(cx, cy, radius, ringPaint)
+        compassRingPaint.strokeWidth = 1.8f * scale
+        canvas.drawCircle(cx, cy, radius, compassRingPaint)
 
         val rad = Math.toRadians((-azimuthDeg - 90.0))
         val tipLen = radius * 0.74f
@@ -441,41 +522,21 @@ object WatermarkRenderer {
         val perpX = (-sin(rad) * sideLen).toFloat()
         val perpY = (cos(rad) * sideLen).toFloat()
 
-        val northPath = Path().apply {
-            moveTo(tipX, tipY)
-            lineTo(cx + perpX, cy + perpY)
-            lineTo(cx - perpX, cy - perpY)
-            close()
-        }
-        val southPath = Path().apply {
-            moveTo(tailX, tailY)
-            lineTo(cx + perpX, cy + perpY)
-            lineTo(cx - perpX, cy - perpY)
-            close()
-        }
+        northPath.reset()
+        northPath.moveTo(tipX, tipY)
+        northPath.lineTo(cx + perpX, cy + perpY)
+        northPath.lineTo(cx - perpX, cy - perpY)
+        northPath.close()
 
-        canvas.drawPath(
-            northPath,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(255, 239, 68, 68)
-                style = Paint.Style.FILL
-            },
-        )
-        canvas.drawPath(
-            southPath,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(245, 236, 239, 244)
-                style = Paint.Style.FILL
-            },
-        )
-        canvas.drawCircle(
-            cx,
-            cy,
-            2.2f * scale,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(255, 245, 166, 35)
-            },
-        )
+        southPath.reset()
+        southPath.moveTo(tailX, tailY)
+        southPath.lineTo(cx + perpX, cy + perpY)
+        southPath.lineTo(cx - perpX, cy - perpY)
+        southPath.close()
+
+        canvas.drawPath(northPath, compassNorthPaint)
+        canvas.drawPath(southPath, compassSouthPaint)
+        canvas.drawCircle(cx, cy, 2.2f * scale, compassCenterPaint)
     }
 
     private fun textHeight(paint: TextPaint): Float =

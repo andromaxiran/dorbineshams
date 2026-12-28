@@ -30,7 +30,9 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -51,9 +53,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
@@ -61,9 +70,13 @@ import java.io.File
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.billing.BazaarProducts
+import kotlinx.coroutines.delay
 import com.example.core.CameraPreferences
 import com.example.core.CoordinateFormat
 import com.example.core.NorthReference
@@ -96,6 +109,42 @@ fun SettingsBottomSheet(
         }
     }
     val logoFile = preferences.customLogoPath.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
+
+    // Keep local TextFieldValue state so fast Persian typing / IME composition never loses characters
+    // to asynchronous DataStore emissions.
+    var customTextDraft by remember {
+        mutableStateOf(
+            TextFieldValue(
+                text = preferences.customWatermarkText,
+                selection = TextRange(preferences.customWatermarkText.length),
+            ),
+        )
+    }
+    var isCustomTextFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(preferences.customWatermarkText) {
+        if (!isCustomTextFocused && customTextDraft.text != preferences.customWatermarkText) {
+            customTextDraft = TextFieldValue(
+                text = preferences.customWatermarkText,
+                selection = TextRange(preferences.customWatermarkText.length),
+            )
+        }
+    }
+
+    LaunchedEffect(customTextDraft.text) {
+        if (customTextDraft.text != preferences.customWatermarkText) {
+            delay(300L)
+            viewModel.setCustomWatermarkText(customTextDraft.text)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (customTextDraft.text != preferences.customWatermarkText) {
+                viewModel.setCustomWatermarkText(customTextDraft.text)
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -314,127 +363,187 @@ fun SettingsBottomSheet(
 
                     HorizontalDivider(color = HairlineBorder)
 
-                    // Custom word / project title on watermark
-                    Text(
-                        text = stringResource(R.string.setting_custom_text_label),
-                        style = MaterialTheme.typography.labelLarge.copy(color = SlateTextPrimary),
-                    )
-                    OutlinedTextField(
-                        value = preferences.customWatermarkText,
-                        onValueChange = viewModel::setCustomWatermarkText,
-                        singleLine = true,
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.setting_custom_text_hint),
-                                style = MaterialTheme.typography.bodySmall.copy(color = SlateTextSecondary.copy(alpha = 0.7f)),
-                            )
-                        },
-                        trailingIcon = if (preferences.customWatermarkText.isNotEmpty()) {
-                            {
-                                IconButton(onClick = { viewModel.setCustomWatermarkText("") }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = stringResource(R.string.cancel),
-                                        tint = SlateTextSecondary,
+                    // Custom word / project title on watermark (Pro via Cafe Bazaar)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.setting_custom_text_label),
+                            style = MaterialTheme.typography.labelLarge.copy(color = SlateTextPrimary),
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!preferences.proTextUnlocked) {
+                            ProBadgeChip()
+                        }
+                    }
+                    if (preferences.proTextUnlocked) {
+                        OutlinedTextField(
+                            value = customTextDraft,
+                            onValueChange = { incoming ->
+                                customTextDraft = if (incoming.text.length <= 48) {
+                                    incoming
+                                } else {
+                                    val clipped = incoming.text.take(48)
+                                    incoming.copy(
+                                        text = clipped,
+                                        selection = TextRange(incoming.selection.start.coerceAtMost(48), incoming.selection.end.coerceAtMost(48)),
                                     )
                                 }
-                            }
-                        } else {
-                            null
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = SolarAmber,
-                            unfocusedBorderColor = HairlineBorder,
-                            focusedTextColor = SlateTextPrimary,
-                            unfocusedTextColor = SlateTextPrimary,
-                            cursorColor = SolarAmber,
-                            focusedContainerColor = ObsidianBackground,
-                            unfocusedContainerColor = ObsidianBackground,
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("custom_watermark_text_input"),
-                    )
-                    if (preferences.customWatermarkText.isNotBlank()) {
-                        SwitchSettingRow(
-                            label = stringResource(R.string.setting_show_custom_text),
-                            checked = preferences.showCustomText,
-                            onCheckedChange = viewModel::setShowCustomText,
-                            testTag = "toggle_custom_text",
+                            },
+                            singleLine = true,
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.setting_custom_text_hint),
+                                    style = MaterialTheme.typography.bodySmall.copy(color = SlateTextSecondary.copy(alpha = 0.7f)),
+                                )
+                            },
+                            trailingIcon = if (customTextDraft.text.isNotEmpty()) {
+                                {
+                                    IconButton(
+                                        onClick = {
+                                            customTextDraft = TextFieldValue("")
+                                            viewModel.setCustomWatermarkText("")
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = stringResource(R.string.cancel),
+                                            tint = SlateTextSecondary,
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = SolarAmber,
+                                unfocusedBorderColor = HairlineBorder,
+                                focusedTextColor = SlateTextPrimary,
+                                unfocusedTextColor = SlateTextPrimary,
+                                cursorColor = SolarAmber,
+                                focusedContainerColor = ObsidianBackground,
+                                unfocusedContainerColor = ObsidianBackground,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { focusState ->
+                                    val lostFocus = isCustomTextFocused && !focusState.isFocused
+                                    isCustomTextFocused = focusState.isFocused
+                                    if (lostFocus && customTextDraft.text != preferences.customWatermarkText) {
+                                        viewModel.setCustomWatermarkText(customTextDraft.text)
+                                    }
+                                }
+                                .testTag("custom_watermark_text_input"),
+                        )
+                        if (customTextDraft.text.isNotBlank()) {
+                            SwitchSettingRow(
+                                label = stringResource(R.string.setting_show_custom_text),
+                                checked = preferences.showCustomText,
+                                onCheckedChange = viewModel::setShowCustomText,
+                                testTag = "toggle_custom_text",
+                            )
+                        }
+                    } else {
+                        LockedFeatureRow(
+                            label = stringResource(R.string.pro_unlock_cta),
+                            hint = stringResource(R.string.setting_custom_text_hint),
+                            onClick = { viewModel.openProSheet(BazaarProducts.CUSTOM_TEXT) },
+                            testTag = "unlock_custom_text_button",
                         )
                     }
 
                     HorizontalDivider(color = HairlineBorder)
 
-                    // Custom logo via zero-permission Android Photo Picker
-                    Text(
-                        text = stringResource(R.string.setting_custom_logo),
-                        style = MaterialTheme.typography.labelLarge.copy(color = SlateTextPrimary),
-                    )
+                    // Custom logo via zero-permission Android Photo Picker (Pro via Cafe Bazaar)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        if (logoFile != null) {
-                            AsyncImage(
-                                model = logoFile,
-                                contentDescription = stringResource(R.string.setting_custom_logo),
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(ObsidianBackground)
-                                    .border(1.dp, SolarAmber.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-                                    .padding(4.dp),
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                logoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                )
-                            },
-                            border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.6f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = SolarAmber),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("pick_custom_logo_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AddPhotoAlternate,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(
-                                    if (logoFile != null) R.string.setting_change_logo else R.string.setting_pick_logo,
-                                ),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                        if (logoFile != null) {
-                            TextButton(
-                                onClick = viewModel::removeCustomLogo,
-                                modifier = Modifier.testTag("remove_custom_logo_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = stringResource(R.string.setting_remove_logo),
-                                    tint = com.example.ui.theme.SignalRed,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+                        Text(
+                            text = stringResource(R.string.setting_custom_logo),
+                            style = MaterialTheme.typography.labelLarge.copy(color = SlateTextPrimary),
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!preferences.proLogoUnlocked) {
+                            ProBadgeChip()
                         }
                     }
-                    if (logoFile != null) {
-                        SwitchSettingRow(
-                            label = stringResource(R.string.setting_show_custom_logo),
-                            checked = preferences.showCustomLogo,
-                            onCheckedChange = viewModel::setShowCustomLogo,
-                            testTag = "toggle_custom_logo",
+                    if (preferences.proLogoUnlocked) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (logoFile != null) {
+                                AsyncImage(
+                                    model = logoFile,
+                                    contentDescription = stringResource(R.string.setting_custom_logo),
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(ObsidianBackground)
+                                        .border(1.dp, SolarAmber.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                                        .padding(4.dp),
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    logoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    )
+                                },
+                                border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.6f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = SolarAmber),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("pick_custom_logo_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AddPhotoAlternate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (logoFile != null) R.string.setting_change_logo else R.string.setting_pick_logo,
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                            if (logoFile != null) {
+                                TextButton(
+                                    onClick = viewModel::removeCustomLogo,
+                                    modifier = Modifier.testTag("remove_custom_logo_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = stringResource(R.string.setting_remove_logo),
+                                        tint = com.example.ui.theme.SignalRed,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+                        if (logoFile != null) {
+                            SwitchSettingRow(
+                                label = stringResource(R.string.setting_show_custom_logo),
+                                checked = preferences.showCustomLogo,
+                                onCheckedChange = viewModel::setShowCustomLogo,
+                                testTag = "toggle_custom_logo",
+                            )
+                        }
+                    } else {
+                        LockedFeatureRow(
+                            label = stringResource(R.string.pro_unlock_cta),
+                            hint = stringResource(R.string.pro_custom_logo_desc),
+                            onClick = { viewModel.openProSheet(BazaarProducts.CUSTOM_LOGO) },
+                            testTag = "unlock_custom_logo_button",
                         )
                     }
 
@@ -665,3 +774,81 @@ private fun ChoiceChipPill(
         }
     }
 }
+
+@Composable
+private fun ProBadgeChip() {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = SolarAmber.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.55f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WorkspacePremium,
+                contentDescription = null,
+                tint = SolarAmber,
+                modifier = Modifier.size(12.dp),
+            )
+            Text(
+                text = stringResource(R.string.pro_badge),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = SolarAmber,
+                    fontWeight = FontWeight.Bold,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LockedFeatureRow(
+    label: String,
+    hint: String,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = ObsidianBackground,
+        border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = null,
+                tint = SolarAmber,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        color = SolarAmber,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodySmall.copy(color = SlateTextSecondary.copy(alpha = 0.8f)),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+

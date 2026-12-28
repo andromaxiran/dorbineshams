@@ -27,6 +27,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Real-time GPU OpenGL ES 2.0 SurfaceProcessor for CameraX PREVIEW and VIDEO_CAPTURE.
@@ -68,6 +69,17 @@ class FilterWatermarkEffect(
                 float g = clamp(dot(c, uRowG) + uOffset.g, 0.0, 1.0);
                 float b = clamp(dot(c, uRowB) + uOffset.b, 0.0, 1.0);
                 gl_FragColor = vec4(r, g, b, 1.0);
+            }
+        """
+
+        // Lightweight passthrough shader used when NATURAL filter is selected (no matrix math per pixel)
+        private const val CAMERA_PASSTHROUGH_FRAGMENT_SHADER = """
+            #extension GL_OES_EGL_image_external : require
+            precision mediump float;
+            varying vec2 vTexCoord;
+            uniform samplerExternalOES uTexture;
+            void main() {
+                gl_FragColor = texture2D(uTexture, vTexCoord);
             }
         """
 
@@ -115,6 +127,7 @@ class FilterWatermarkEffect(
     private var pbufferSurface: EGLSurface = EGL14.EGL_NO_SURFACE
 
     private var cameraProgram = 0
+    private var passthroughProgram = 0
     private var overlayProgram = 0
     private var cameraTexId = 0
     private var overlayTexId = 0
@@ -126,6 +139,10 @@ class FilterWatermarkEffect(
     private var uRowG = 0
     private var uRowB = 0
     private var uOffset = 0
+
+    private var aPassPos = 0
+    private var aPassTex = 0
+    private var uPassTexMatrix = 0
 
     private var aOvPos = 0
     private var aOvTex = 0
@@ -174,13 +191,14 @@ class FilterWatermarkEffect(
     @Volatile
     private var recordingBaseSensorToDisplayDeg: Int? = null
 
-    @Volatile
-    private var pendingWatermarkBitmap: Bitmap? = null
+    private val pendingWatermarkBitmap = AtomicReference<Bitmap?>(null)
 
     @Volatile
     private var clearWatermarkPending: Boolean = false
     private var watermarkTexWidth = 0
     private var watermarkTexHeight = 0
+    private var lastOverlayKey: String = ""
+    private val reusableQuadArray = FloatArray(8)
     private var isInitialized = false
     private var isReleased = false
 
@@ -241,8 +259,7 @@ class FilterWatermarkEffect(
             return
         }
         clearWatermarkPending = false
-        val previous = pendingWatermarkBitmap
-        pendingWatermarkBitmap = bitmap
+        val previous = pendingWatermarkBitmap.getAndSet(bitmap)
         if (previous != null && previous !== bitmap && !previous.isRecycled) {
             previous.recycle()
         }
@@ -250,8 +267,7 @@ class FilterWatermarkEffect(
 
     fun clearWatermarkBitmap() {
         clearWatermarkPending = true
-        val previous = pendingWatermarkBitmap
-        pendingWatermarkBitmap = null
+        val previous = pendingWatermarkBitmap.getAndSet(null)
         if (previous != null && !previous.isRecycled) {
             previous.recycle()
         }
@@ -334,22 +350,24 @@ class FilterWatermarkEffect(
             st.updateTexImage()
             st.getTransformMatrix(surfaceTexMatrix)
 
-            // Clear or upload refreshed Persian watermark card bitmap
+            // Clear or upload refreshed Persian watermark card bitmap (race-free atomic handoff)
             if (clearWatermarkPending) {
                 clearWatermarkPending = false
                 watermarkTexWidth = 0
                 watermarkTexHeight = 0
+                lastOverlayKey = ""
             }
-            val pending = pendingWatermarkBitmap
+            val pending = pendingWatermarkBitmap.getAndSet(null)
             if (pending != null && !pending.isRecycled) {
-                pendingWatermarkBitmap = null
                 uploadOverlayTexture(pending)
                 pending.recycle()
             }
 
             if (outputSurfaces.isEmpty()) return
 
-            val filterMatrix = currentFilter.matrix
+            val filter = currentFilter
+            val usePassthrough = filter == CameraFilter.NATURAL
+            val filterMatrix = filter.matrix
             val timestamp = st.timestamp
 
             for ((output, eglSurface) in outputSurfaces.entries) {
@@ -358,42 +376,59 @@ class FilterWatermarkEffect(
                 }
                 val size = output.size
                 GLES20.glViewport(0, 0, size.width, size.height)
-                GLES20.glClearColor(0f, 0f, 0f, 1f)
-                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
 
                 output.updateTransformMatrix(outputTexMatrix, surfaceTexMatrix)
 
-                // Draw filtered camera stream
+                // Draw filtered (or zero-overhead passthrough) camera stream filling the entire viewport
                 GLES20.glDisable(GLES20.GL_BLEND)
-                GLES20.glUseProgram(cameraProgram)
+                if (usePassthrough) {
+                    GLES20.glUseProgram(passthroughProgram)
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                    GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
 
-                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-                GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
+                    fullQuadBuf.position(0)
+                    GLES20.glEnableVertexAttribArray(aPassPos)
+                    GLES20.glVertexAttribPointer(aPassPos, 2, GLES20.GL_FLOAT, false, 0, fullQuadBuf)
 
-                fullQuadBuf.position(0)
-                GLES20.glEnableVertexAttribArray(aCamPos)
-                GLES20.glVertexAttribPointer(aCamPos, 2, GLES20.GL_FLOAT, false, 0, fullQuadBuf)
+                    fullTexBuf.position(0)
+                    GLES20.glEnableVertexAttribArray(aPassTex)
+                    GLES20.glVertexAttribPointer(aPassTex, 2, GLES20.GL_FLOAT, false, 0, fullTexBuf)
 
-                fullTexBuf.position(0)
-                GLES20.glEnableVertexAttribArray(aCamTex)
-                GLES20.glVertexAttribPointer(aCamTex, 2, GLES20.GL_FLOAT, false, 0, fullTexBuf)
+                    GLES20.glUniformMatrix4fv(uPassTexMatrix, 1, false, outputTexMatrix, 0)
+                    GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-                GLES20.glUniformMatrix4fv(uTexMatrix, 1, false, outputTexMatrix, 0)
-                GLES20.glUniform3f(uRowR, filterMatrix[0], filterMatrix[1], filterMatrix[2])
-                GLES20.glUniform3f(uRowG, filterMatrix[5], filterMatrix[6], filterMatrix[7])
-                GLES20.glUniform3f(uRowB, filterMatrix[10], filterMatrix[11], filterMatrix[12])
-                GLES20.glUniform3f(
-                    uOffset,
-                    filterMatrix[4] / 255f,
-                    filterMatrix[9] / 255f,
-                    filterMatrix[14] / 255f,
-                )
+                    GLES20.glDisableVertexAttribArray(aPassPos)
+                    GLES20.glDisableVertexAttribArray(aPassTex)
+                } else {
+                    GLES20.glUseProgram(cameraProgram)
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                    GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
 
-                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-                GLES20.glDisableVertexAttribArray(aCamPos)
-                GLES20.glDisableVertexAttribArray(aCamTex)
+                    fullQuadBuf.position(0)
+                    GLES20.glEnableVertexAttribArray(aCamPos)
+                    GLES20.glVertexAttribPointer(aCamPos, 2, GLES20.GL_FLOAT, false, 0, fullQuadBuf)
 
-                // Draw Persian watermark card upright on recorded video frames respecting rotation & generous margin
+                    fullTexBuf.position(0)
+                    GLES20.glEnableVertexAttribArray(aCamTex)
+                    GLES20.glVertexAttribPointer(aCamTex, 2, GLES20.GL_FLOAT, false, 0, fullTexBuf)
+
+                    GLES20.glUniformMatrix4fv(uTexMatrix, 1, false, outputTexMatrix, 0)
+                    GLES20.glUniform3f(uRowR, filterMatrix[0], filterMatrix[1], filterMatrix[2])
+                    GLES20.glUniform3f(uRowG, filterMatrix[5], filterMatrix[6], filterMatrix[7])
+                    GLES20.glUniform3f(uRowB, filterMatrix[10], filterMatrix[11], filterMatrix[12])
+                    GLES20.glUniform3f(
+                        uOffset,
+                        filterMatrix[4] / 255f,
+                        filterMatrix[9] / 255f,
+                        filterMatrix[14] / 255f,
+                    )
+
+                    GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                    GLES20.glDisableVertexAttribArray(aCamPos)
+                    GLES20.glDisableVertexAttribArray(aCamTex)
+                }
+
+                // Draw lightweight Persian watermark quad upright on recorded video frames
                 val isVideoTarget = (output.targets and CameraEffect.VIDEO_CAPTURE) != 0
                 if (isVideoTarget && watermarkEnabled && watermarkTexWidth > 0 && watermarkTexHeight > 0) {
                     val baseRotCw = computeBufferToDisplayCwDegrees(output)
@@ -445,80 +480,90 @@ class FilterWatermarkEffect(
             0
         }
         val rotCw = (baseRotCw + extraDelta) % 360
-        val isSwapped = rotCw == 90 || rotCw == 270
-        val displayW = if (isSwapped) surfaceHeight.toFloat() else surfaceWidth.toFloat()
-        val displayH = if (isSwapped) surfaceWidth.toFloat() else surfaceHeight.toFloat()
-        val shortEdge = displayW.coerceAtMost(displayH)
-
-        // Generous symmetric safe margin on every side so watermark never touches or clips frame edges
-        val marginPx = (shortEdge * 0.085f).coerceAtLeast(36f)
-        val safeW = (displayW - marginPx * 2f).coerceAtLeast(100f)
-        val safeH = (displayH - marginPx * 2f).coerceAtLeast(80f)
-
+        val corner = watermarkCorner
         val userScale = watermarkScale.coerceIn(0.55f, 1.35f)
-        val baseCardWidth = if (displayW > displayH) shortEdge * 0.56f else shortEdge * 0.52f
-        val aspect = watermarkTexHeight.toFloat() / watermarkTexWidth.toFloat()
+        val overlayKey = "$surfaceWidth|$surfaceHeight|$rotCw|${corner.ordinal}|$userScale|$watermarkTexWidth|$watermarkTexHeight"
 
-        // Clamp strictly within safe inner box (both width and height) even at maximum user scale
-        var targetWidthPx = (baseCardWidth * userScale).coerceIn(130f, safeW * 0.88f)
-        var targetHeightPx = targetWidthPx * aspect
-        val maxAllowedHeight = safeH * 0.42f
-        if (targetHeightPx > maxAllowedHeight) {
-            val shrink = maxAllowedHeight / targetHeightPx
-            targetHeightPx = maxAllowedHeight
-            targetWidthPx *= shrink
+        if (overlayKey != lastOverlayKey) {
+            lastOverlayKey = overlayKey
+            val isSwapped = rotCw == 90 || rotCw == 270
+            val displayW = if (isSwapped) surfaceHeight.toFloat() else surfaceWidth.toFloat()
+            val displayH = if (isSwapped) surfaceWidth.toFloat() else surfaceHeight.toFloat()
+            val shortEdge = displayW.coerceAtMost(displayH)
+
+            // Generous safe margins — extra bottom margin prevents clipping on tall/cropped displays & video players
+            val marginSide = (shortEdge * 0.08f).coerceAtLeast(40f)
+            val marginTop = (shortEdge * 0.08f).coerceAtLeast(40f)
+            val marginBottom = (shortEdge * 0.135f).coerceAtLeast(72f)
+            val safeW = (displayW - marginSide * 2f).coerceAtLeast(100f)
+            val safeH = (displayH - marginTop - marginBottom).coerceAtLeast(80f)
+
+            val baseCardWidth = if (displayW > displayH) shortEdge * 0.50f else shortEdge * 0.48f
+            val aspect = watermarkTexHeight.toFloat() / watermarkTexWidth.toFloat()
+
+            // Clamp strictly within safe inner box (both width and height) even at maximum user scale
+            var targetWidthPx = (baseCardWidth * userScale).coerceIn(120f, safeW * 0.80f)
+            var targetHeightPx = targetWidthPx * aspect
+            val maxAllowedHeight = safeH * 0.34f
+            if (targetHeightPx > maxAllowedHeight) {
+                val shrink = maxAllowedHeight / targetHeightPx
+                targetHeightPx = maxAllowedHeight
+                targetWidthPx *= shrink
+            }
+
+            // Compute upright display-space rect (origin bottom-left, x right, y up)
+            // RTL mapping: START = right side, END = left side
+            val rawLeft: Float
+            val rawBottom: Float
+            when (corner) {
+                WatermarkCorner.BOTTOM_START -> {
+                    rawLeft = displayW - targetWidthPx - marginSide
+                    rawBottom = marginBottom
+                }
+                WatermarkCorner.BOTTOM_END -> {
+                    rawLeft = marginSide
+                    rawBottom = marginBottom
+                }
+                WatermarkCorner.TOP_START -> {
+                    rawLeft = displayW - targetWidthPx - marginSide
+                    rawBottom = displayH - targetHeightPx - marginTop
+                }
+                WatermarkCorner.TOP_END -> {
+                    rawLeft = marginSide
+                    rawBottom = displayH - targetHeightPx - marginTop
+                }
+            }
+            val maxLeft = (displayW - targetWidthPx - marginSide).coerceAtLeast(marginSide)
+            val maxBottom = (displayH - targetHeightPx - marginTop).coerceAtLeast(marginBottom)
+            val dLeft = rawLeft.coerceIn(marginSide, maxLeft)
+            val dBottom = rawBottom.coerceIn(marginBottom, maxBottom)
+            val dRight = dLeft + targetWidthPx
+            val dTop = dBottom + targetHeightPx
+
+            // Normalize into upright display coordinates [0..1]
+            val uL = (dLeft / displayW).coerceIn(0f, 1f)
+            val uR = (dRight / displayW).coerceIn(0f, 1f)
+            val vB = (dBottom / displayH).coerceIn(0f, 1f)
+            val vT = (dTop / displayH).coerceIn(0f, 1f)
+
+            // Map upright display corners (BL, BR, TL, TR) back into raw buffer NDC space
+            val pBL = displayToBufferNdc(uL, vB, rotCw)
+            val pBR = displayToBufferNdc(uR, vB, rotCw)
+            val pTL = displayToBufferNdc(uL, vT, rotCw)
+            val pTR = displayToBufferNdc(uR, vT, rotCw)
+
+            reusableQuadArray[0] = pBL.first
+            reusableQuadArray[1] = pBL.second
+            reusableQuadArray[2] = pBR.first
+            reusableQuadArray[3] = pBR.second
+            reusableQuadArray[4] = pTL.first
+            reusableQuadArray[5] = pTL.second
+            reusableQuadArray[6] = pTR.first
+            reusableQuadArray[7] = pTR.second
+            overlayQuadBuf.position(0)
+            overlayQuadBuf.put(reusableQuadArray)
+            overlayQuadBuf.position(0)
         }
-
-        // Compute upright display-space rect (origin bottom-left, x right, y up)
-        // RTL mapping: START = right side, END = left side
-        val rawLeft: Float
-        val rawBottom: Float
-        when (watermarkCorner) {
-            WatermarkCorner.BOTTOM_START -> {
-                rawLeft = displayW - targetWidthPx - marginPx
-                rawBottom = marginPx
-            }
-            WatermarkCorner.BOTTOM_END -> {
-                rawLeft = marginPx
-                rawBottom = marginPx
-            }
-            WatermarkCorner.TOP_START -> {
-                rawLeft = displayW - targetWidthPx - marginPx
-                rawBottom = displayH - targetHeightPx - marginPx
-            }
-            WatermarkCorner.TOP_END -> {
-                rawLeft = marginPx
-                rawBottom = displayH - targetHeightPx - marginPx
-            }
-        }
-        val maxLeft = (displayW - targetWidthPx - marginPx).coerceAtLeast(marginPx)
-        val maxBottom = (displayH - targetHeightPx - marginPx).coerceAtLeast(marginPx)
-        val dLeft = rawLeft.coerceIn(marginPx, maxLeft)
-        val dBottom = rawBottom.coerceIn(marginPx, maxBottom)
-        val dRight = dLeft + targetWidthPx
-        val dTop = dBottom + targetHeightPx
-
-        // Normalize into upright display coordinates [0..1]
-        val uL = dLeft / displayW
-        val uR = dRight / displayW
-        val vB = dBottom / displayH
-        val vT = dTop / displayH
-
-        // Map upright display corners (BL, BR, TL, TR) back into raw buffer NDC space
-        // so the card always appears upright and unstretched when played back.
-        val pBL = displayToBufferNdc(uL, vB, rotCw)
-        val pBR = displayToBufferNdc(uR, vB, rotCw)
-        val pTL = displayToBufferNdc(uL, vT, rotCw)
-        val pTR = displayToBufferNdc(uR, vT, rotCw)
-
-        val quad = floatArrayOf(
-            pBL.first, pBL.second,
-            pBR.first, pBR.second,
-            pTL.first, pTL.second,
-            pTR.first, pTR.second,
-        )
-        overlayQuadBuf.position(0)
-        overlayQuadBuf.put(quad)
         overlayQuadBuf.position(0)
 
         GLES20.glEnable(GLES20.GL_BLEND)
@@ -559,13 +604,18 @@ class FilterWatermarkEffect(
 
     private fun uploadOverlayTexture(bitmap: Bitmap) {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexId)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
-        watermarkTexWidth = bitmap.width
-        watermarkTexHeight = bitmap.height
+        if (bitmap.width == watermarkTexWidth && bitmap.height == watermarkTexHeight) {
+            // Fast path: reuse allocated GPU texture storage when dimensions match
+            GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap)
+        } else {
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+            watermarkTexWidth = bitmap.width
+            watermarkTexHeight = bitmap.height
+        }
     }
 
     private fun ensureGlInitialized() {
@@ -645,6 +695,11 @@ class FilterWatermarkEffect(
         uRowB = GLES20.glGetUniformLocation(cameraProgram, "uRowB")
         uOffset = GLES20.glGetUniformLocation(cameraProgram, "uOffset")
 
+        passthroughProgram = linkProgram(CAMERA_VERTEX_SHADER, CAMERA_PASSTHROUGH_FRAGMENT_SHADER)
+        aPassPos = GLES20.glGetAttribLocation(passthroughProgram, "aPosition")
+        aPassTex = GLES20.glGetAttribLocation(passthroughProgram, "aTexCoord")
+        uPassTexMatrix = GLES20.glGetUniformLocation(passthroughProgram, "uTexMatrix")
+
         overlayProgram = linkProgram(OVERLAY_VERTEX_SHADER, OVERLAY_FRAGMENT_SHADER)
         aOvPos = GLES20.glGetAttribLocation(overlayProgram, "aPosition")
         aOvTex = GLES20.glGetAttribLocation(overlayProgram, "aTexCoord")
@@ -723,8 +778,7 @@ class FilterWatermarkEffect(
             }
             outputSurfaces.clear()
 
-            pendingWatermarkBitmap?.takeIf { !it.isRecycled }?.recycle()
-            pendingWatermarkBitmap = null
+            pendingWatermarkBitmap.getAndSet(null)?.takeIf { !it.isRecycled }?.recycle()
 
             if (isInitialized && eglDisplay != EGL14.EGL_NO_DISPLAY) {
                 EGL14.eglMakeCurrent(

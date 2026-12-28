@@ -132,4 +132,22 @@
     <string name="meta_altitude">ارتفاع از سطح دریا</string>
     <string name="meta_duration">مدت ویدیو</string>
     <string name="meta_unknown">ثبت نشده</string>
+
+    <!-- Cafe Bazaar Pro Features -->
+    <string name="pro_badge">نسخه ویژه</string>
+    <string name="pro_unlock_cta">فعال‌سازی از کافه‌بازار</string>
+    <string name="pro_sheet_title">قابلیت‌های ویژه دوربین شمس</string>
+    <string name="pro_sheet_bazaar_badge">پرداخت امن درون‌برنامه‌ای کافه‌بازار</string>
+    <string name="pro_sheet_subtitle">تمام امکانات اصلی عکاسی، فیلم‌برداری، GPS، قطب‌نما، تاریخ شمسی و فیلترها کاملاً رایگان هستند. برای شخصی‌سازی حرفه‌ای کارت واترمارک می‌توانید قابلیت‌های زیر را یک‌بار خریداری کنید:</string>
+    <string name="pro_bundle_title">پکیج ویژه (هر دو قابلیت)</string>
+    <string name="pro_bundle_badge">پیشنهاد ویژه</string>
+    <string name="pro_bundle_desc">فعال‌سازی دائمی متن دلخواه و لوگوی اختصاصی روی عکس و فیلم با یک خرید.</string>
+    <string name="pro_buy_bazaar_bundle">خرید پکیج ویژه از کافه‌بازار</string>
+    <string name="pro_custom_text_title">متن دلخواه روی واترمارک</string>
+    <string name="pro_custom_text_desc">درج نام پروژه، ایستگاه یا تیم زمین‌شناسی روی همه عکس‌ها و ویدیوها.</string>
+    <string name="pro_custom_logo_title">لوگوی اختصاصی روی واترمارک</string>
+    <string name="pro_custom_logo_desc">درج لوگوی شرکت، دانشگاه یا برند شخصی کنار کارت اطلاعات.</string>
+    <string name="pro_buy_single">خرید</string>
+    <string name="pro_unlocked_label">فعال</string>
+    <string name="pro_restore_purchases">بازگردانی خریدهای قبلی</string>
 </resources>
