@@ -58,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,10 +139,13 @@ fun SettingsBottomSheet(
         }
     }
 
+    val latestDraftText by rememberUpdatedState(customTextDraft.text)
+    val latestSavedText by rememberUpdatedState(preferences.customWatermarkText)
+
     DisposableEffect(Unit) {
         onDispose {
-            if (customTextDraft.text != preferences.customWatermarkText) {
-                viewModel.setCustomWatermarkText(customTextDraft.text)
+            if (latestDraftText != latestSavedText) {
+                viewModel.setCustomWatermarkText(latestDraftText)
             }
         }
     }

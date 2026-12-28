@@ -658,7 +658,7 @@ class FilterWatermarkEffect(
             1,
             numConfigs,
             0,
-        ) && numConfigs[0] != null
+        ) && numConfigs[0] > 0 && configs[0] != null
         if (!choseRecordable) {
             val choseStandard = EGL14.eglChooseConfig(
                 eglDisplay,
@@ -669,7 +669,7 @@ class FilterWatermarkEffect(
                 1,
                 numConfigs,
                 0,
-            ) && numConfigs[0] != null
+            ) && numConfigs[0] > 0 && configs[0] != null
             if (!choseStandard) {
                 throw IllegalStateException("Unable to find RGB8888 EGL config")
             }
